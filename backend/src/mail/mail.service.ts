@@ -15,6 +15,7 @@ export interface SentMail {
 export class MailService implements OnModuleInit {
   private readonly logger = new Logger(MailService.name);
   private transport?: nodemailer.Transporter;
+  private readonly resendApiKey?: string;
   private readonly from: string;
   private readonly appBaseUrl: string;
 
@@ -22,10 +23,11 @@ export class MailService implements OnModuleInit {
   public readonly outbox: SentMail[] = [];
 
   constructor(private readonly config: ConfigService) {
+    this.resendApiKey = this.config.get<string>('RESEND_API_KEY')?.trim() || undefined;
     this.from =
       this.config.get<string>('MAIL_FROM') ||
       this.config.get<string>('SMTP_FROM') ||
-      'News Share <noreply@newsshare.local>';
+      (this.resendApiKey ? 'News Share <onboarding@resend.dev>' : 'News Share <noreply@newsshare.local>');
     this.appBaseUrl = this.config.get<string>('APP_BASE_URL', 'http://localhost:3000');
 
     const host = this.config.get<string>('MAIL_HOST') || this.config.get<string>('SMTP_HOST');
@@ -34,7 +36,7 @@ export class MailService implements OnModuleInit {
     const user = this.config.get<string>('MAIL_USER') || this.config.get<string>('SMTP_USER');
     const pass = this.config.get<string>('MAIL_PASSWORD') || this.config.get<string>('SMTP_PASS');
 
-    if (host) {
+    if (!this.resendApiKey && host) {
       try {
         this.transport = nodemailer.createTransport({
           host,
@@ -49,6 +51,11 @@ export class MailService implements OnModuleInit {
   }
 
   async onModuleInit(): Promise<void> {
+    if (this.resendApiKey) {
+      this.logger.log(`Resend HTTPS mail transport configured for ${this.from}`);
+      return;
+    }
+
     if (this.transport) {
       try {
         await this.transport.verify();
@@ -57,7 +64,7 @@ export class MailService implements OnModuleInit {
         this.logger.warn(`SMTP transport verification failed: ${(err as Error).message}. Will fallback to outbox.`);
       }
     } else {
-      this.logger.log('SMTP transport not configured. Mail will be stored in outbox only.');
+      this.logger.log('Mail transport not configured. Mail will be stored in outbox only.');
     }
   }
 
@@ -72,6 +79,37 @@ export class MailService implements OnModuleInit {
     };
     this.outbox.push(mailRecord);
     this.logger.log(`[MailService] Sent mail to ${to} with subject "${subject}"`);
+
+    if (this.resendApiKey) {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: this.from,
+            to: [to],
+            subject,
+            text,
+            html: html || undefined,
+          }),
+        });
+
+        if (!res.ok) {
+          const errorBody = await res.text();
+          this.logger.warn(`Resend API delivery failed for ${to} (${res.status}): ${errorBody}. Mail recorded in outbox.`);
+          return;
+        }
+
+        const data = (await res.json()) as { id?: string };
+        this.logger.log(`[MailService] Email delivered successfully to ${to} via Resend (id=${data.id || 'unknown'})`);
+      } catch (err) {
+        this.logger.warn(`Resend delivery error for ${to}: ${(err as Error).message}. Mail recorded in outbox.`);
+      }
+      return;
+    }
 
     if (this.transport) {
       try {

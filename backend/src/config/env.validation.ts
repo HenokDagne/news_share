@@ -16,6 +16,7 @@ export interface EnvironmentVariables {
   MAIL_USER?: string;
   MAIL_PASSWORD?: string;
   MAIL_FROM?: string;
+  RESEND_API_KEY?: string;
   APP_BASE_URL?: string;
 }
 
@@ -71,6 +72,7 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     MAIL_USER: (config['MAIL_USER'] || config['SMTP_USER']) as string | undefined,
     MAIL_PASSWORD: (config['MAIL_PASSWORD'] || config['SMTP_PASS']) as string | undefined,
     MAIL_FROM: (config['MAIL_FROM'] as string) || undefined,
+    RESEND_API_KEY: (config['RESEND_API_KEY'] as string) || undefined,
     APP_BASE_URL: (config['APP_BASE_URL'] as string) || undefined,
   };
 }

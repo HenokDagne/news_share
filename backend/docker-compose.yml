@@ -1,9 +1,49 @@
-version: '3.8'
-
 services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev
+    container_name: news_share_backend_dev
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+    develop:
+      watch:
+        # Sync source code edits directly into the container for NestJS watch hot-reload
+        - action: sync
+          path: ./src
+          target: /app/src
+          ignore:
+            - "**/*.spec.ts"
+        # Restart NestJS process if compiler or Nest CLI config changes
+        - action: sync+restart
+          path: ./nest-cli.json
+          target: /app/nest-cli.json
+        - action: sync+restart
+          path: ./tsconfig.json
+          target: /app/tsconfig.json
+        - action: sync+restart
+          path: ./tsconfig.build.json
+          target: /app/tsconfig.build.json
+        # Rebuild image cleanly (reusing cached npm ci) when Prisma schema or dependencies change
+        - action: rebuild
+          path: ./prisma/schema.prisma
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./package-lock.json
+
+  # Optional local PostgreSQL container (run with: docker compose --profile local-db up)
   postgres:
     image: postgres:16-alpine
     container_name: news_share_postgres
+    profiles:
+      - local-db
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
