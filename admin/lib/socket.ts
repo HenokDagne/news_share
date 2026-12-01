@@ -18,7 +18,11 @@ export function getAdminSocket(): Socket | null {
     return socket;
   }
 
-  const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:3000/admin';
+  const socketUrl =
+    process.env.NEXT_PUBLIC_SOCKET_URL ||
+    (process.env.NEXT_PUBLIC_WS_URL
+      ? `${process.env.NEXT_PUBLIC_WS_URL.replace(/\/+$/, '')}/admin`
+      : 'http://localhost:3000/admin');
 
   socket = io(socketUrl, {
     transports: ['websocket'],
