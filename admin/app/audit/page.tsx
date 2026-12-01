@@ -87,8 +87,10 @@ export default function AuditPage() {
       if (categoryFilter) q.set('category', categoryFilter);
       if (search.trim()) q.set('q', search.trim());
 
+      const apiBaseUrl =
+        process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000/api/v1';
       const res = await fetch(
-        `http://localhost:3000/api/v1/admin/audit-logs/export?${q.toString()}`,
+        `${apiBaseUrl}/admin/audit-logs/export?${q.toString()}`,
         {
           headers: {
             Authorization: `Bearer ${token}`,
