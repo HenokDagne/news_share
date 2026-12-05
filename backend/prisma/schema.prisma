@@ -1384,21 +1384,28 @@ model ConversationParticipant {
 }
 
 model DirectMessage {
-  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  conversationId String              @map("conversation_id") @db.Uuid
-  senderId       String              @map("sender_id") @db.Uuid
-  recipientId    String              @map("recipient_id") @db.Uuid
-  content        String
-  messageType    String              @default("TEXT") @map("message_type")
-  idempotencyKey String?             @map("idempotency_key")
-  isEdited       Boolean             @default(false) @map("is_edited")
-  editedAt       DateTime?           @map("edited_at") @db.Timestamptz(6)
-  isDeleted      Boolean             @default(false) @map("is_deleted")
-  deletedAt      DateTime?           @map("deleted_at") @db.Timestamptz(6)
-  isRead         Boolean             @default(false) @map("is_read")
-  readAt         DateTime?           @map("read_at") @db.Timestamptz(6)
-  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                       String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId           String              @map("conversation_id") @db.Uuid
+  senderId                 String              @map("sender_id") @db.Uuid
+  recipientId              String              @map("recipient_id") @db.Uuid
+  content                  String
+  messageType              String              @default("TEXT") @map("message_type")
+  idempotencyKey           String?             @map("idempotency_key")
+  isEdited                 Boolean             @default(false) @map("is_edited")
+  editedAt                 DateTime?           @map("edited_at") @db.Timestamptz(6)
+  isDeleted                Boolean             @default(false) @map("is_deleted")
+  deletedAt                DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  hiddenForUsers           String[]            @default([]) @map("hidden_for_users")
+  isForwarded              Boolean             @default(false) @map("is_forwarded")
+  forwardedFromMessageId   String?             @map("forwarded_from_message_id") @db.Uuid
+  forwardedFromUserId      String?             @map("forwarded_from_user_id") @db.Uuid
+  forwardedFromName        String?             @map("forwarded_from_name")
+  forwardedFromUsername    String?             @map("forwarded_from_username")
+  forwardedFromCreatedAt   DateTime?           @map("forwarded_from_created_at") @db.Timestamptz(6)
+  isRead                   Boolean             @default(false) @map("is_read")
+  readAt                   DateTime?           @map("read_at") @db.Timestamptz(6)
+  createdAt                DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   conversation   Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender         User                @relation("SentDirectMessages", fields: [senderId], references: [id], onDelete: Cascade)
@@ -1432,7 +1439,7 @@ model MessageAttachment {
   messageId          String?        @map("message_id") @db.Uuid
   conversationId     String         @map("conversation_id") @db.Uuid
   uploaderId         String         @map("uploader_id") @db.Uuid
-  cloudinaryPublicId String         @unique @map("cloudinary_public_id")
+  cloudinaryPublicId String         @map("cloudinary_public_id")
   resourceType       String         @default("image") @map("resource_type")
   deliveryType       String         @default("authenticated") @map("delivery_type")
   format             String?
@@ -1451,6 +1458,7 @@ model MessageAttachment {
 
   @@index([conversationId])
   @@index([uploaderId])
+  @@index([cloudinaryPublicId])
   @@index([status, createdAt])
   @@map("message_attachments")
 }

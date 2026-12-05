@@ -1329,6 +1329,40 @@ class ApiClient {
     await _sendRequest('DELETE', '/messages/$messageId');
   }
 
+  Future<Map<String, dynamic>> bulkDeleteMessages(
+    List<String> messageIds, {
+    String scope = 'EVERYONE',
+  }) async {
+    final res = await _sendRequest(
+      'POST',
+      '/messages/bulk-delete',
+      body: {
+        'messageIds': messageIds,
+        'scope': scope,
+      },
+    );
+    return res is Map<String, dynamic> ? res : {};
+  }
+
+  Future<Map<String, dynamic>> forwardMessages(
+    List<String> messageIds, {
+    String? targetConversationId,
+    String? targetRecipientId,
+  }) async {
+    final res = await _sendRequest(
+      'POST',
+      '/messages/forward',
+      body: {
+        'messageIds': messageIds,
+        if (targetConversationId != null && targetConversationId.isNotEmpty)
+          'targetConversationId': targetConversationId,
+        if (targetRecipientId != null && targetRecipientId.isNotEmpty)
+          'targetRecipientId': targetRecipientId,
+      },
+    );
+    return res is Map<String, dynamic> ? res : {};
+  }
+
   Future<Map<String, dynamic>> requestUploadUrl({
     required String conversationId,
     required String filename,

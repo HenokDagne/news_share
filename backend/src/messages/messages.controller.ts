@@ -19,6 +19,8 @@ import { EditMessageDto } from './dto/edit-message.dto';
 import { RequestUploadUrlDto } from './dto/upload-url.dto';
 import { ConfirmAttachmentDto } from './dto/confirm-attachment.dto';
 import { ListMessagesQueryDto } from './dto/list-messages-query.dto';
+import { BulkDeleteMessagesDto } from './dto/bulk-delete-messages.dto';
+import { ForwardMessagesDto } from './dto/forward-messages.dto';
 
 @ApiTags('Direct Messages')
 @ApiBearerAuth('access-token')
@@ -88,7 +90,25 @@ export class MessagesController {
     return this.messagesService.markAsRead(userId, conversationId);
   }
 
-  // ================= 3.2 MESSAGE EDIT & DELETE APIS =================
+  // ================= 3.2 MESSAGE EDIT, DELETE & FORWARD APIS =================
+  @Post('bulk-delete')
+  @ApiOperation({ summary: 'Bulk delete selected messages (for everyone if owner, or for self)' })
+  bulkDeleteMessages(
+    @CurrentUser('id') userId: string,
+    @Body() dto: BulkDeleteMessagesDto,
+  ) {
+    return this.messagesService.bulkDeleteMessages(userId, dto);
+  }
+
+  @Post('forward')
+  @ApiOperation({ summary: 'Forward one or more messages to another conversation or user' })
+  forwardMessages(
+    @CurrentUser('id') userId: string,
+    @Body() dto: ForwardMessagesDto,
+  ) {
+    return this.messagesService.forwardMessages(userId, dto);
+  }
+
   @Patch(':id')
   @ApiOperation({ summary: 'Edit own message' })
   editMessage(

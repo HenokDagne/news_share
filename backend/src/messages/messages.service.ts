@@ -19,6 +19,8 @@ import { EditMessageDto } from './dto/edit-message.dto';
 import { RequestUploadUrlDto } from './dto/upload-url.dto';
 import { ConfirmAttachmentDto } from './dto/confirm-attachment.dto';
 import { ListMessagesQueryDto } from './dto/list-messages-query.dto';
+import { BulkDeleteMessagesDto, MessageDeleteScope } from './dto/bulk-delete-messages.dto';
+import { ForwardMessagesDto } from './dto/forward-messages.dto';
 
 const ALLOWED_ATTACHMENT_MIME_TYPES = [
   'image/jpeg',
@@ -168,31 +170,35 @@ export class MessagesService {
   }
 
   /**
-   * Formats a message with signed attachment URLs and delivery receipts.
+   * Formats a message with signed attachment URLs, forwarding attribution, and delivery receipts.
    */
   private formatMessage(msg: any) {
-    const attachments = (msg.attachments || []).map((att: any) => {
-      const isImage = att.resourceType === 'image';
-      const signedUrl = this.storage.generateSignedDownloadUrl(
-        att.cloudinaryPublicId,
-        isImage ? 'image' : 'raw',
-        7200,
-      );
-      return {
-        id: att.id,
-        cloudinaryPublicId: att.cloudinaryPublicId,
-        resourceType: att.resourceType,
-        deliveryType: att.deliveryType,
-        format: att.format,
-        mimeType: att.mimeType,
-        bytes: att.bytes,
-        width: att.width,
-        height: att.height,
-        originalFilename: att.originalFilename,
-        status: att.status,
-        url: signedUrl,
-      };
-    });
+    const attachments = msg.isDeleted
+      ? []
+      : (msg.attachments || [])
+          .filter((att: any) => att.status !== 'deleted')
+          .map((att: any) => {
+            const isImage = att.resourceType === 'image';
+            const signedUrl = this.storage.generateSignedDownloadUrl(
+              att.cloudinaryPublicId,
+              isImage ? 'image' : 'raw',
+              7200,
+            );
+            return {
+              id: att.id,
+              cloudinaryPublicId: att.cloudinaryPublicId,
+              resourceType: att.resourceType,
+              deliveryType: att.deliveryType,
+              format: att.format,
+              mimeType: att.mimeType,
+              bytes: att.bytes,
+              width: att.width,
+              height: att.height,
+              originalFilename: att.originalFilename,
+              status: att.status,
+              url: signedUrl,
+            };
+          });
 
     return {
       id: msg.id,
@@ -206,6 +212,17 @@ export class MessagesService {
       editedAt: msg.editedAt,
       isDeleted: msg.isDeleted,
       deletedAt: msg.deletedAt,
+      isForwarded: msg.isDeleted ? false : Boolean(msg.isForwarded),
+      forwardedFrom:
+        !msg.isDeleted && msg.isForwarded
+          ? {
+              messageId: msg.forwardedFromMessageId || null,
+              userId: msg.forwardedFromUserId || null,
+              fullName: msg.forwardedFromName || msg.forwardedFromUsername || 'User',
+              username: msg.forwardedFromUsername || null,
+              originalCreatedAt: msg.forwardedFromCreatedAt || null,
+            }
+          : null,
       isRead: msg.isRead,
       readAt: msg.readAt,
       createdAt: msg.createdAt,
@@ -293,6 +310,9 @@ export class MessagesService {
         user1: { include: { profile: true } },
         user2: { include: { profile: true } },
         messages: {
+          where: {
+            NOT: { hiddenForUsers: { has: currentUserId } },
+          },
           take: 1,
           orderBy: { createdAt: 'desc' },
         },
@@ -346,7 +366,10 @@ export class MessagesService {
     const limit = query.limit || 30;
     const cursor = query.cursor;
 
-    const whereClause: any = { conversationId };
+    const whereClause: any = {
+      conversationId,
+      NOT: { hiddenForUsers: { has: currentUserId } },
+    };
     if (cursor) {
       const cursorMsg = await this.prisma.directMessage.findUnique({
         where: { id: cursor },
@@ -620,6 +643,339 @@ export class MessagesService {
     });
 
     return { success: true, messageId };
+  }
+
+  /**
+   * 7B. Bulk delete selected messages with strict ownership & scope enforcement.
+   */
+  async bulkDeleteMessages(currentUserId: string, dto: BulkDeleteMessagesDto) {
+    const uniqueIds = Array.from(new Set(dto.messageIds));
+    const scope = dto.scope || MessageDeleteScope.EVERYONE;
+
+    const messages = await this.prisma.directMessage.findMany({
+      where: { id: { in: uniqueIds } },
+      include: {
+        conversation: true,
+        attachments: true,
+      },
+    });
+
+    if (messages.length !== uniqueIds.length) {
+      throw new NotFoundException('One or more selected messages were not found');
+    }
+
+    for (const msg of messages) {
+      if (
+        msg.conversation.user1Id !== currentUserId &&
+        msg.conversation.user2Id !== currentUserId
+      ) {
+        throw new ForbiddenException('You are not a participant in this conversation');
+      }
+      if (scope === MessageDeleteScope.EVERYONE && msg.senderId !== currentUserId) {
+        throw new ForbiddenException('You can only delete your own messages for everyone');
+      }
+    }
+
+    const now = new Date();
+    const affectedForEveryone: Array<{
+      id: string;
+      conversationId: string;
+      recipientId: string;
+    }> = [];
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        if (scope === MessageDeleteScope.EVERYONE) {
+          const toDelete = messages.filter((m) => !m.isDeleted);
+          const deleteIds = toDelete.map((m) => m.id);
+          if (deleteIds.length > 0) {
+            await tx.directMessage.updateMany({
+              where: { id: { in: deleteIds }, senderId: currentUserId },
+              data: {
+                isDeleted: true,
+                deletedAt: now,
+                content: '[Message deleted]',
+              },
+            });
+
+            await tx.messageAttachment.updateMany({
+              where: { messageId: { in: deleteIds } },
+              data: {
+                status: 'deleted',
+                deletedAt: now,
+              },
+            });
+
+            for (const m of toDelete) {
+              affectedForEveryone.push({
+                id: m.id,
+                conversationId: m.conversationId,
+                recipientId: m.recipientId,
+              });
+            }
+          }
+        } else {
+          for (const msg of messages) {
+            const currentHidden = msg.hiddenForUsers || [];
+            if (!currentHidden.includes(currentUserId)) {
+              await tx.directMessage.update({
+                where: { id: msg.id },
+                data: {
+                  hiddenForUsers: { push: currentUserId },
+                  ...(msg.recipientId === currentUserId && !msg.isRead
+                    ? { isRead: true, readAt: now }
+                    : {}),
+                },
+              });
+            }
+          }
+        }
+      },
+      { maxWait: 10000, timeout: 30000 },
+    );
+
+    for (const item of affectedForEveryone) {
+      this.events.emit(EVENTS.DIRECT_MESSAGE_DELETED, {
+        messageId: item.id,
+        conversationId: item.conversationId,
+        recipientId: item.recipientId,
+        senderId: currentUserId,
+      });
+    }
+
+    return {
+      success: true,
+      scope,
+      deletedIds: uniqueIds,
+    };
+  }
+
+  /**
+   * 7C. Forward one or multiple messages to another conversation or user,
+   * preserving original sender attribution, timestamps, and attachments.
+   */
+  async forwardMessages(currentUserId: string, dto: ForwardMessagesDto) {
+    if (!dto.targetConversationId && !dto.targetRecipientId) {
+      throw new BadRequestException(
+        'targetConversationId or targetRecipientId is required',
+      );
+    }
+
+    await this.restrictions.assertNoFeatureRestriction(
+      currentUserId,
+      RestrictionType.MESSAGE_RESTRICTION,
+    );
+
+    let targetConversationId = dto.targetConversationId || '';
+    let targetRecipientId = dto.targetRecipientId || '';
+
+    if (targetConversationId) {
+      const targetConv = await this.assertParticipant(currentUserId, targetConversationId);
+      targetRecipientId =
+        targetConv.user1Id === currentUserId ? targetConv.user2Id : targetConv.user1Id;
+      await this.assertCanMessage(currentUserId, targetRecipientId);
+    } else {
+      const targetConv = await this.getOrCreateConversation(currentUserId, targetRecipientId);
+      targetConversationId = targetConv.id;
+    }
+
+    const uniqueIds = Array.from(new Set(dto.messageIds));
+    const sourceMessages = await this.prisma.directMessage.findMany({
+      where: { id: { in: uniqueIds } },
+      orderBy: { createdAt: 'asc' },
+      include: {
+        conversation: true,
+        sender: { include: { profile: true } },
+        attachments: {
+          where: { status: { not: 'deleted' } },
+        },
+      },
+    });
+
+    if (sourceMessages.length !== uniqueIds.length) {
+      throw new NotFoundException('One or more messages to forward were not found');
+    }
+
+    for (const src of sourceMessages) {
+      if (
+        src.conversation.user1Id !== currentUserId &&
+        src.conversation.user2Id !== currentUserId
+      ) {
+        throw new ForbiddenException(
+          'You do not have permission to forward messages from another conversation',
+        );
+      }
+      if (src.isDeleted || (src.hiddenForUsers || []).includes(currentUserId)) {
+        throw new BadRequestException('Deleted messages cannot be forwarded');
+      }
+    }
+
+    const recipientOnline = this.userGateway.isUserOnline(targetRecipientId);
+
+    const createdMessages = await this.prisma.$transaction(
+      async (tx) => {
+        const createdList: any[] = [];
+        const now = new Date();
+
+        for (const src of sourceMessages) {
+          const origUserId =
+            src.isForwarded && src.forwardedFromUserId
+              ? src.forwardedFromUserId
+              : src.senderId;
+          const origName =
+            src.isForwarded && src.forwardedFromName
+              ? src.forwardedFromName
+              : src.sender?.profile?.fullName ||
+                src.sender?.profile?.username ||
+                'User';
+          const origUsername =
+            src.isForwarded && src.forwardedFromUsername
+              ? src.forwardedFromUsername
+              : src.sender?.profile?.username || null;
+          const origCreatedAt =
+            src.isForwarded && src.forwardedFromCreatedAt
+              ? src.forwardedFromCreatedAt
+              : src.createdAt;
+          const origMsgId =
+            src.isForwarded && src.forwardedFromMessageId
+              ? src.forwardedFromMessageId
+              : src.id;
+
+          const created = await tx.directMessage.create({
+            data: {
+              conversationId: targetConversationId,
+              senderId: currentUserId,
+              recipientId: targetRecipientId,
+              content: src.content,
+              messageType: src.messageType || 'TEXT',
+              isForwarded: true,
+              forwardedFromMessageId: origMsgId,
+              forwardedFromUserId: origUserId,
+              forwardedFromName: origName,
+              forwardedFromUsername: origUsername,
+              forwardedFromCreatedAt: origCreatedAt,
+            },
+          });
+
+          if (src.attachments && src.attachments.length > 0) {
+            for (const att of src.attachments) {
+              await tx.messageAttachment.create({
+                data: {
+                  messageId: created.id,
+                  conversationId: targetConversationId,
+                  uploaderId: currentUserId,
+                  cloudinaryPublicId: att.cloudinaryPublicId,
+                  resourceType: att.resourceType,
+                  deliveryType: att.deliveryType,
+                  format: att.format,
+                  mimeType: att.mimeType,
+                  bytes: att.bytes,
+                  width: att.width,
+                  height: att.height,
+                  originalFilename: att.originalFilename,
+                  status: 'confirmed',
+                },
+              });
+            }
+          }
+
+          await tx.messageReceipt.create({
+            data: {
+              messageId: created.id,
+              userId: currentUserId,
+              status: 'SENT',
+            },
+          });
+          if (recipientOnline) {
+            await tx.messageReceipt.create({
+              data: {
+                messageId: created.id,
+                userId: targetRecipientId,
+                status: 'DELIVERED',
+              },
+            });
+          }
+
+          const hydrated = await tx.directMessage.findUniqueOrThrow({
+            where: { id: created.id },
+            include: {
+              sender: { include: { profile: true } },
+              attachments: true,
+              receipts: true,
+            },
+          });
+          createdList.push(hydrated);
+        }
+
+        await tx.conversation.update({
+          where: { id: targetConversationId },
+          data: { lastMessageAt: now },
+        });
+        await tx.conversationParticipant.upsert({
+          where: {
+            conversationId_userId: {
+              conversationId: targetConversationId,
+              userId: currentUserId,
+            },
+          },
+          create: {
+            conversationId: targetConversationId,
+            userId: currentUserId,
+            lastReadAt: now,
+          },
+          update: { lastReadAt: now },
+        });
+
+        return createdList;
+      },
+      { maxWait: 10000, timeout: 30000 },
+    );
+
+    const formattedList = createdMessages.map((m) => this.formatMessage(m));
+
+    for (const formatted of formattedList) {
+      this.events.emit(EVENTS.DIRECT_MESSAGE_CREATED, {
+        message: formatted,
+        conversationId: targetConversationId,
+        recipientId: targetRecipientId,
+        senderId: currentUserId,
+      });
+      if (recipientOnline) {
+        this.events.emit(EVENTS.DIRECT_MESSAGE_DELIVERED, {
+          messageId: formatted.id,
+          conversationId: targetConversationId,
+          recipientId: targetRecipientId,
+          senderId: currentUserId,
+        });
+      }
+    }
+
+    if (!recipientOnline && formattedList.length > 0) {
+      try {
+        const lastFormatted = formattedList[formattedList.length - 1];
+        const senderName =
+          lastFormatted.sender?.fullName || lastFormatted.sender?.username || 'Someone';
+        const previewText =
+          formattedList.length > 1
+            ? `Forwarded ${formattedList.length} messages`
+            : `Forwarded: ${lastFormatted.content.substring(0, 70)}`;
+        await this.prisma.notification.create({
+          data: {
+            userId: targetRecipientId,
+            actorId: currentUserId,
+            type: 'DIRECT_MESSAGE',
+            message: `${senderName}: ${previewText}`,
+          },
+        });
+      } catch (notifErr: any) {
+        this.logger.warn(`Failed to create offline forward notification: ${notifErr?.message}`);
+      }
+    }
+
+    return {
+      conversationId: targetConversationId,
+      messages: formattedList,
+    };
   }
 
   /**
