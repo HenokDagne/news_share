@@ -28,6 +28,7 @@ export class ReportCasesController {
   @RequirePermissions('REPORTS_VIEW')
   @ApiOperation({ summary: 'List and filter report cases with priority sorting' })
   @ApiQuery({ name: 'status', required: false, enum: CaseStatus })
+  @ApiQuery({ name: 'queue', required: false, enum: ['PENDING', 'RESOLVED', 'ALL'] })
   @ApiQuery({ name: 'targetType', required: false, enum: ReportTargetType })
   @ApiQuery({ name: 'reason', required: false, enum: ReportReason })
   @ApiQuery({ name: 'priority', required: false, enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] })
@@ -37,6 +38,7 @@ export class ReportCasesController {
   @ApiResponse({ status: 200, description: 'List of report cases' })
   getCases(
     @Query('status') status?: CaseStatus,
+    @Query('queue') queue?: 'PENDING' | 'RESOLVED' | 'ALL',
     @Query('targetType') targetType?: ReportTargetType,
     @Query('reason') reason?: ReportReason,
     @Query('priority') priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL',
@@ -49,6 +51,7 @@ export class ReportCasesController {
   ) {
     return this.casesService.getCases({
       status,
+      queue,
       targetType,
       reason,
       priority,

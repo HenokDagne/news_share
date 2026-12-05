@@ -14,11 +14,16 @@ import {
   ReportTargetType,
   RestrictionType,
   Role,
+  ViolationSeverity,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
-import { RestrictionService } from '../../enforcement/restriction.service';
+import { RestrictionService, FEATURE_LEVEL_TYPES } from '../../enforcement/restriction.service';
+import { ViolationStrikeService } from '../../enforcement/violation-strike.service';
+import { EnforcementActionOverride } from '../../enforcement/dto/enforcement.dto';
 import { SessionService } from '../../auth/session.service';
+import { NotificationsService } from '../../notifications/notifications.service';
+import { NotificationResponseDto } from '../../notifications/dto/notification-response.dto';
 import { AuthUser } from '../../permissions/permissions.guard';
 import { hasPermission, RANK } from '../../permissions/permissions.catalog';
 import { CaseDecisionDto, DecisionOutcome, ModerationDecisionActionType } from './dto/case-decision.dto';
@@ -30,12 +35,15 @@ export class ReportCasesService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly restrictions: RestrictionService,
+    private readonly violationStrikes: ViolationStrikeService,
     private readonly sessions: SessionService,
+    private readonly notifications: NotificationsService,
     private readonly events: EventEmitter2,
   ) {}
 
   async getCases(params: {
     status?: CaseStatus;
+    queue?: 'PENDING' | 'RESOLVED' | 'ALL';
     targetType?: ReportTargetType;
     reason?: ReportReason;
     priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
@@ -52,8 +60,16 @@ export class ReportCasesService {
     const pageSize = Math.min(Math.max(params.pageSize || 20, 1), 100);
     const skip = (page - 1) * pageSize;
 
+    const statusFilter: Prisma.ReportCaseWhereInput = params.status
+      ? { status: params.status }
+      : params.queue === 'PENDING'
+        ? { status: { in: [CaseStatus.PENDING, CaseStatus.UNDER_REVIEW] } }
+        : params.queue === 'RESOLVED'
+          ? { status: { in: [CaseStatus.ACTION_TAKEN, CaseStatus.RESOLVED, CaseStatus.REJECTED] } }
+          : {};
+
     const where: Prisma.ReportCaseWhereInput = {
-      ...(params.status ? { status: params.status } : {}),
+      ...statusFilter,
       ...(params.targetType ? { targetType: params.targetType } : {}),
       ...(params.reason ? { topReason: params.reason } : {}),
       ...(params.assignedTo ? { assignedToId: params.assignedTo } : {}),
@@ -204,8 +220,17 @@ export class ReportCasesService {
             }
           }
         }
-        // If this case is open/pending, prefer its ID and status
-        if (
+        // For POST targets, prefer already-reviewed cases over stray open rows so
+        // reviewed posts stay resolved; for USER targets, prefer open cases if any.
+        const isReviewed = (s: CaseStatus) =>
+          s === CaseStatus.ACTION_TAKEN || s === CaseStatus.RESOLVED || s === CaseStatus.REJECTED;
+        if (c.targetType === ReportTargetType.POST) {
+          if (isReviewed(c.status) && !isReviewed(existing.status)) {
+            existing.id = c.id;
+            existing.status = c.status;
+            existing.assignedToId = c.assignedToId;
+          }
+        } else if (
           c.status === CaseStatus.PENDING ||
           (c.status === CaseStatus.UNDER_REVIEW && existing.status !== CaseStatus.PENDING)
         ) {
@@ -263,6 +288,33 @@ export class ReportCasesService {
       };
     });
 
+    // Exclude already-reviewed posts from the active Pending Reports list
+    const isPendingView =
+      params.queue === 'PENDING' ||
+      params.status === CaseStatus.PENDING ||
+      params.status === CaseStatus.UNDER_REVIEW;
+
+    if (isPendingView && groupedList.length > 0 && typeof this.prisma.reportCase.findMany === 'function') {
+      const postKeys = groupedList
+        .filter((item) => item.targetType === ReportTargetType.POST)
+        .map((item) => item.targetKey);
+      if (postKeys.length > 0) {
+        const reviewedPostCases = await this.prisma.reportCase.findMany({
+          where: {
+            targetKey: { in: postKeys },
+            status: {
+              in: [CaseStatus.ACTION_TAKEN, CaseStatus.RESOLVED, CaseStatus.REJECTED],
+            },
+          },
+          select: { targetKey: true },
+        });
+        const reviewedKeys = new Set(reviewedPostCases.map((r) => r.targetKey));
+        groupedList = groupedList.filter(
+          (item) => !(item.targetType === ReportTargetType.POST && reviewedKeys.has(item.targetKey)),
+        );
+      }
+    }
+
     // Sort grouped targets
     if (params.sort === 'reportCount') {
       groupedList.sort((a, b) =>
@@ -307,11 +359,20 @@ export class ReportCasesService {
             profile: true,
             restrictions: {
               where: { status: 'ACTIVE' },
-              take: 5,
+              take: 10,
+              orderBy: { createdAt: 'desc' },
             },
             warnings: {
-              take: 5,
+              take: 10,
               orderBy: { createdAt: 'desc' },
+            },
+            strikes: {
+              take: 10,
+              orderBy: { issuedAt: 'desc' },
+            },
+            violations: {
+              take: 10,
+              orderBy: { confirmedAt: 'desc' },
             },
           },
         },
@@ -500,7 +561,12 @@ export class ReportCasesService {
         if (act.type === ModerationDecisionActionType.REMOVE_POST && !hasPermission(actor, 'POSTS_REMOVE')) {
           throw new ForbiddenException('Missing permission: POSTS_REMOVE');
         }
-        if (act.type === ModerationDecisionActionType.WARN_USER && !hasPermission(actor, 'USERS_MANAGE')) {
+        if (
+          (act.type === ModerationDecisionActionType.WARN_USER ||
+            act.type === ModerationDecisionActionType.DEACTIVATE_USER ||
+            act.type === ModerationDecisionActionType.RESTRICT_FEATURES) &&
+          !hasPermission(actor, 'USERS_MANAGE')
+        ) {
           throw new ForbiddenException('Missing permission: USERS_MANAGE');
         }
         if (
@@ -523,8 +589,33 @@ export class ReportCasesService {
     const now = new Date();
     let shouldRevokeSessions = false;
     let revokeReason = '';
+    const pendingNotifications: Array<{ userId: string; notification: NotificationResponseDto }> = [];
 
     await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${kase.targetKey}))`;
+      }
+
+      if (
+        kase.targetType === ReportTargetType.POST &&
+        typeof tx.reportCase.findFirst === 'function'
+      ) {
+        const existingReviewed = await tx.reportCase.findFirst({
+          where: {
+            targetKey: kase.targetKey,
+            status: {
+              in: [CaseStatus.ACTION_TAKEN, CaseStatus.RESOLVED, CaseStatus.REJECTED],
+            },
+          },
+          select: { id: true, status: true },
+        });
+        if (existingReviewed) {
+          throw new ConflictException(
+            'This post has already been reviewed and cannot receive duplicate moderation actions.',
+          );
+        }
+      }
+
       // Atomic claim & status update for this target's open cases
       const claimResult = await tx.reportCase.updateMany({
         where: {
@@ -551,6 +642,15 @@ export class ReportCasesService {
       if (dto.outcome === DecisionOutcome.ACTION && dto.actions) {
         for (const act of dto.actions) {
           if (act.type === ModerationDecisionActionType.REMOVE_POST && kase.targetPostId) {
+            if (typeof tx.post.findUnique === 'function') {
+              const currentPost = await tx.post.findUnique({
+                where: { id: kase.targetPostId },
+                select: { status: true },
+              });
+              if (currentPost?.status === 'REMOVED') {
+                throw new ConflictException('This post has already been removed by moderation.');
+              }
+            }
             await tx.post.update({
               where: { id: kase.targetPostId },
               data: {
@@ -586,6 +686,14 @@ export class ReportCasesService {
               },
             });
 
+            const removedNotif = await this.notifications.createInTx(tx, {
+              userId: kase.targetUserId,
+              type: 'post_removed',
+              postId: kase.targetPostId,
+              message: act.publicReason || 'Your post was removed for violating community standards.',
+            });
+            pendingNotifications.push({ userId: kase.targetUserId, notification: removedNotif });
+
             await this.audit.logInTx(tx, {
               category: 'ADMIN_ACTION',
               action: 'POST_REMOVED',
@@ -593,13 +701,99 @@ export class ReportCasesService {
               resource: `post:${kase.targetPostId}`,
               payload: { caseId: id, reason: dto.note, policyRef: dto.policyRef },
             });
+          } else if (act.type === ModerationDecisionActionType.CONFIRM_VIOLATION) {
+            const category =
+              act.category ||
+              dto.violationCategory ||
+              (kase.topReason ? String(kase.topReason) : 'OTHER');
+            const severity =
+              act.severity ||
+              dto.violationSeverity ||
+              ViolationSeverity.MEDIUM;
+            const enforcementResult = await this.violationStrikes.confirmViolationInTx(
+              tx,
+              actor,
+              {
+                userId: kase.targetUserId,
+                reportCaseId: id,
+                postId: kase.targetPostId || undefined,
+                category,
+                severity,
+                reason:
+                  act.publicReason ||
+                  act.message ||
+                  'Content violated Community Guidelines.',
+                internalNotes: dto.note,
+                policyRef: dto.policyRef,
+                actionOverride:
+                  act.enforcementAction || EnforcementActionOverride.AUTO,
+                restrictionTypes: act.restrictionTypes,
+                durationDays: act.durationDays,
+              },
+              pendingNotifications,
+              `case:${id}:user:${kase.targetUserId}`,
+            );
+
+            if (enforcementResult.shouldRevokeSessions) {
+              shouldRevokeSessions = true;
+              revokeReason = enforcementResult.revokeReason;
+            }
+          } else if (act.type === ModerationDecisionActionType.RESTRICT_FEATURES) {
+            const days = act.durationDays || 3;
+            const expiresAt = new Date(now.getTime() + days * 86_400_000);
+            const publicReason =
+              act.publicReason ||
+              `Account features temporarily restricted for ${days} days.`;
+            const typesToApply = (
+              act.restrictionTypes && act.restrictionTypes.length > 0
+                ? act.restrictionTypes
+                : [RestrictionType.POST_RESTRICTION, RestrictionType.COMMENT_RESTRICTION]
+            ).filter((t) => FEATURE_LEVEL_TYPES.includes(t));
+
+            for (const rType of typesToApply) {
+              await this.restrictions.apply(tx, {
+                userId: kase.targetUserId,
+                type: rType,
+                reason: dto.note,
+                publicReason,
+                evidenceRef: act.evidenceRef || `case:${id}`,
+                policyRef: dto.policyRef,
+                imposedById: actor.id,
+                caseId: id,
+                expiresAt,
+              });
+            }
+
+            await tx.moderationAction.create({
+              data: {
+                type: ModerationActionType.RESTRICT_FEATURES,
+                caseId: id,
+                targetUserId: kase.targetUserId,
+                performedById: actor.id,
+                reason: dto.note,
+                publicReason,
+                evidenceRef: act.evidenceRef || `case:${id}`,
+                policyRef: dto.policyRef,
+                expiresAt,
+                metadata: { types: typesToApply },
+              },
+            });
+
+            const featNotif = await this.notifications.createInTx(tx, {
+              userId: kase.targetUserId,
+              type: 'feature_restricted',
+              message: publicReason,
+            });
+            pendingNotifications.push({ userId: kase.targetUserId, notification: featNotif });
           } else if (act.type === ModerationDecisionActionType.WARN_USER) {
+            const warningMessage =
+              act.message || act.publicReason || 'You received a warning for violating community guidelines.';
             const warning = await tx.userWarning.create({
               data: {
                 userId: kase.targetUserId,
                 issuedById: actor.id,
                 caseId: id,
-                message: act.message || 'You received a warning for violating community guidelines.',
+                message: warningMessage,
                 policyRef: dto.policyRef,
               },
             });
@@ -611,7 +805,7 @@ export class ReportCasesService {
                 targetUserId: kase.targetUserId,
                 performedById: actor.id,
                 reason: dto.note,
-                publicReason: act.message || 'Administrative warning issued',
+                publicReason: warningMessage,
                 policyRef: dto.policyRef,
               },
             });
@@ -623,10 +817,18 @@ export class ReportCasesService {
                 refType: 'warning',
                 refId: warning.id,
                 title: 'Community Guidelines Warning',
-                body: act.message || 'You received a warning for violating guidelines.',
+                body: warningMessage,
                 metadata: { policyRef: dto.policyRef },
               },
             });
+
+            const warnNotif = await this.notifications.notifyAdminWarningInTx(tx, {
+              userId: kase.targetUserId,
+              message: warningMessage,
+              policyRef: dto.policyRef,
+              postId: kase.targetPostId ?? null,
+            });
+            pendingNotifications.push({ userId: kase.targetUserId, notification: warnNotif });
 
             await this.audit.logInTx(tx, {
               category: 'ADMIN_ACTION',
@@ -635,6 +837,50 @@ export class ReportCasesService {
               resource: `user:${kase.targetUserId}`,
               payload: { caseId: id, warningId: warning.id, policyRef: dto.policyRef },
             });
+          } else if (act.type === ModerationDecisionActionType.DEACTIVATE_USER) {
+            const publicReason = act.publicReason || 'Your account was placed on administrative hold.';
+            const restriction = await this.restrictions.apply(tx, {
+              userId: kase.targetUserId,
+              type: RestrictionType.DEACTIVATION,
+              reason: dto.note,
+              publicReason,
+              evidenceRef: act.evidenceRef || `case:${id}`,
+              policyRef: dto.policyRef,
+              imposedById: actor.id,
+              caseId: id,
+            });
+
+            await tx.moderationAction.create({
+              data: {
+                type: ModerationActionType.DEACTIVATE_USER,
+                caseId: id,
+                targetUserId: kase.targetUserId,
+                performedById: actor.id,
+                reason: dto.note,
+                publicReason,
+                evidenceRef: act.evidenceRef || `case:${id}`,
+                policyRef: dto.policyRef,
+                restrictionId: restriction.id,
+              },
+            });
+
+            const deactivateNotif = await this.notifications.createInTx(tx, {
+              userId: kase.targetUserId,
+              type: 'account_deactivated',
+              message: publicReason,
+            });
+            pendingNotifications.push({ userId: kase.targetUserId, notification: deactivateNotif });
+
+            await this.audit.logInTx(tx, {
+              category: 'ADMIN_ACTION',
+              action: 'USER_DEACTIVATED',
+              userId: actor.id,
+              resource: `user:${kase.targetUserId}`,
+              payload: { caseId: id, restrictionId: restriction.id },
+            });
+
+            shouldRevokeSessions = true;
+            revokeReason = 'ACCOUNT_DEACTIVATED';
           } else if (
             act.type === ModerationDecisionActionType.SUSPEND_USER ||
             act.type === ModerationDecisionActionType.BAN_USER
@@ -644,12 +890,14 @@ export class ReportCasesService {
               ? new Date(Date.now() + (act.durationDays || 7) * 86_400_000)
               : null;
             const rType = isSuspension ? RestrictionType.SUSPENSION : RestrictionType.BAN;
+            const publicReason =
+              act.publicReason || (isSuspension ? 'Suspension imposed' : 'Permanent ban imposed');
 
             const restriction = await this.restrictions.apply(tx, {
               userId: kase.targetUserId,
               type: rType,
               reason: dto.note,
-              publicReason: act.publicReason || (isSuspension ? 'Suspension imposed' : 'Permanent ban imposed'),
+              publicReason,
               evidenceRef: act.evidenceRef || `case:${id}`,
               policyRef: dto.policyRef,
               imposedById: actor.id,
@@ -664,13 +912,20 @@ export class ReportCasesService {
                 targetUserId: kase.targetUserId,
                 performedById: actor.id,
                 reason: dto.note,
-                publicReason: act.publicReason,
+                publicReason,
                 evidenceRef: act.evidenceRef || `case:${id}`,
                 policyRef: dto.policyRef,
                 restrictionId: restriction.id,
                 expiresAt,
               },
             });
+
+            const restrictionNotif = await this.notifications.createInTx(tx, {
+              userId: kase.targetUserId,
+              type: isSuspension ? 'account_suspended' : 'account_banned',
+              message: publicReason,
+            });
+            pendingNotifications.push({ userId: kase.targetUserId, notification: restrictionNotif });
 
             await this.audit.logInTx(tx, {
               category: 'ADMIN_ACTION',
@@ -694,7 +949,11 @@ export class ReportCasesService {
           ? 'We reviewed your report and determined no violation occurred.'
           : 'The reported matter has been resolved.';
 
+      const notifiedReporters = new Set<string>();
       for (const rep of kase.reports) {
+        if (notifiedReporters.has(rep.reporterId)) continue;
+        notifiedReporters.add(rep.reporterId);
+
         await tx.userActivity.create({
           data: {
             userId: rep.reporterId,
@@ -709,6 +968,13 @@ export class ReportCasesService {
             },
           },
         });
+
+        const reportNotif = await this.notifications.createInTx(tx, {
+          userId: rep.reporterId,
+          type: 'report_update',
+          message: mappedNoticeText,
+        });
+        pendingNotifications.push({ userId: rep.reporterId, notification: reportNotif });
       }
 
       // Audit overall report decision
@@ -724,7 +990,11 @@ export class ReportCasesService {
           policyRef: dto.policyRef,
         },
       });
-    });
+    }, { maxWait: 10000, timeout: 30000 });
+
+    for (const item of pendingNotifications) {
+      this.notifications.emitCreated(item.userId, item.notification);
+    }
 
     if (shouldRevokeSessions) {
       await this.sessions.revokeAllForUser(kase.targetUserId, revokeReason);
@@ -741,8 +1011,35 @@ export class ReportCasesService {
   }
 
   async reopenCase(actor: AuthUser, id: string, reason: string) {
+    if (!hasPermission(actor, 'USERS_MANAGE')) {
+      throw new ForbiddenException(
+        'Only authorized administrators can reopen reviewed report cases',
+      );
+    }
+
     const kase = await this.prisma.reportCase.findUnique({ where: { id } });
     if (!kase) throw new NotFoundException('Report case not found');
+
+    if (
+      kase.targetType === ReportTargetType.POST &&
+      typeof this.prisma.violation?.findFirst === 'function'
+    ) {
+      const activeViolation = await this.prisma.violation.findFirst({
+        where: {
+          status: 'CONFIRMED',
+          OR: [
+            { reportCaseId: id },
+            ...(kase.targetPostId ? [{ postId: kase.targetPostId }] : []),
+          ],
+        },
+        select: { id: true },
+      });
+      if (activeViolation) {
+        throw new ConflictException(
+          'This post already has an active violation decision. Reverse the violation first if overturning the decision.',
+        );
+      }
+    }
 
     const updated = await this.prisma.reportCase.update({
       where: { id },
@@ -772,7 +1069,9 @@ export class ReportCasesService {
       throw new NotFoundException('Post is not in removed state');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    let restoredNotification: NotificationResponseDto | null = null;
+
+    await this.prisma.$transaction(async (tx) => {
       await tx.post.update({
         where: { id: postId },
         data: {
@@ -805,6 +1104,13 @@ export class ReportCasesService {
         },
       });
 
+      restoredNotification = await this.notifications.createInTx(tx, {
+        userId: post.userId,
+        type: 'post_restored',
+        postId,
+        message: 'Following further review, your post has been restored.',
+      });
+
       await this.audit.logInTx(tx, {
         category: 'ADMIN_ACTION',
         action: 'POST_RESTORED',
@@ -812,8 +1118,12 @@ export class ReportCasesService {
         resource: `post:${postId}`,
         payload: { postId, reason },
       });
+    }, { maxWait: 10000, timeout: 30000 });
 
-      return { status: 'ACTIVE' };
-    });
+    if (restoredNotification) {
+      this.notifications.emitCreated(post.userId, restoredNotification);
+    }
+
+    return { status: 'ACTIVE' };
   }
 }

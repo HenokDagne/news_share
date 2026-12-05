@@ -7,6 +7,7 @@ import '../privacy/privacy_and_safety_screen.dart';
 import '../profile/profile_page.dart';
 import '../notification/notification_page.dart';
 import '../activity/activity_page.dart';
+import '../moderation/account_status_screen.dart';
 import '../auth/login.dart';
 
 class SettingsAndPrivacyPage extends StatelessWidget {
@@ -132,6 +133,17 @@ class SettingsAndPrivacyPage extends StatelessWidget {
                     title: 'LIVE Broadcasts',
                     message:
                         'Real-time news broadcasts and audio rooms are accessible for verified reporters and accredited media organizations. Check your dashboard to submit press credentials.',
+                  );
+                },
+              ),
+              _buildSettingTile(
+                icon: Icons.verified_user_outlined,
+                title: 'Account status & guidelines',
+                textColor: primaryTextColor,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AccountStatusScreen()),
                   );
                 },
               ),

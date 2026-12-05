@@ -20,6 +20,7 @@ export const SENSITIVE: Permission[] = [
   'PRIVACY_MANAGE',
   'INCIDENTS_MANAGE',
   'CHANGES_MANAGE',
+  'ENFORCEMENT_POLICY_MANAGE',
 ];
 
 export const PRESETS: Record<'MODERATOR' | 'ADMIN', Permission[]> = {
@@ -52,6 +53,7 @@ export const PRESETS: Record<'MODERATOR' | 'ADMIN', Permission[]> = {
     'PRIVACY_MANAGE',
     'INCIDENTS_MANAGE',
     'CHANGES_MANAGE',
+    'ENFORCEMENT_POLICY_MANAGE',
   ],
 };
 
@@ -79,6 +81,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   PRIVACY_MANAGE: 'Process personal data requests and manage breach records',
   INCIDENTS_MANAGE: 'Record, investigate, and resolve security incidents',
   CHANGES_MANAGE: 'Submit, review, and approve security change requests',
+  ENFORCEMENT_POLICY_MANAGE: 'Configure enforcement thresholds, strike rules, and categories',
 };
 
 export function hasPermission(

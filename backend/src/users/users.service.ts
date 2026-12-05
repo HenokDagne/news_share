@@ -40,11 +40,49 @@ export class UsersService {
     }
 
     // Authoritative counts from database
-    const [followersCount, followingCount, postsCount] = await Promise.all([
+    const [
+      followersCount,
+      followingCount,
+      postsCount,
+      warningCount,
+      activeStrikesCount,
+      activeRestrictionsCount,
+      latestWarning,
+    ] = await Promise.all([
       this.prisma.follow.count({ where: { followingId: userId } }),
       this.prisma.follow.count({ where: { followerId: userId } }),
       this.prisma.post.count({ where: { userId, status: 'ACTIVE' } }),
+      this.prisma.userWarning.count({ where: { userId } }),
+      this.prisma.userStrike.count({
+        where: { userId, status: 'ACTIVE', expiresAt: { gt: new Date() } },
+      }),
+      this.prisma.userRestriction.count({
+        where: {
+          userId,
+          status: 'ACTIVE',
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
+      }),
+      this.prisma.userWarning.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          message: true,
+          policyRef: true,
+          violationId: true,
+          caseId: true,
+          createdAt: true,
+        },
+      }),
     ]);
+
+    const standing =
+      activeRestrictionsCount > 0 || activeStrikesCount > 0
+        ? 'RESTRICTED'
+        : warningCount > 0
+          ? 'WARNED'
+          : 'GOOD';
 
     // Keep cached profile counters synchronized
     if (user.profile.followersCount !== followersCount || user.profile.followingCount !== followingCount) {
@@ -60,6 +98,19 @@ export class UsersService {
         followersCount,
         followingCount,
         postsCount,
+        warningCount,
+        activeStrikesCount,
+        standing,
+        latestWarning: latestWarning
+          ? {
+              id: latestWarning.id,
+              message: latestWarning.message,
+              policyRef: latestWarning.policyRef,
+              violationId: latestWarning.violationId,
+              caseId: latestWarning.caseId,
+              createdAt: latestWarning.createdAt.toISOString(),
+            }
+          : null,
       }),
     };
   }

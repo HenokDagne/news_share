@@ -17,6 +17,10 @@ class CurrentUserModel {
   final int followersCount;
   final int followingCount;
   final int postsCount;
+  final int warningCount;
+  final int activeStrikesCount;
+  final String standing;
+  final Map<String, dynamic>? latestWarning;
 
   CurrentUserModel({
     required this.id,
@@ -29,6 +33,10 @@ class CurrentUserModel {
     this.followersCount = 0,
     this.followingCount = 0,
     this.postsCount = 0,
+    this.warningCount = 0,
+    this.activeStrikesCount = 0,
+    this.standing = 'GOOD',
+    this.latestWarning,
   });
 
   factory CurrentUserModel.fromJson(Map<String, dynamic> json) {
@@ -43,6 +51,12 @@ class CurrentUserModel {
       followersCount: (json['followersCount'] ?? json['followers_count'] ?? 0) as int,
       followingCount: (json['followingCount'] ?? json['following_count'] ?? 0) as int,
       postsCount: (json['postsCount'] ?? json['posts_count'] ?? 0) as int,
+      warningCount: (json['warningCount'] ?? json['warning_count'] ?? 0) as int,
+      activeStrikesCount: (json['activeStrikesCount'] ?? json['active_strikes_count'] ?? 0) as int,
+      standing: json['standing']?.toString() ?? 'GOOD',
+      latestWarning: json['latestWarning'] is Map
+          ? Map<String, dynamic>.from(json['latestWarning'] as Map)
+          : null,
     );
   }
 
@@ -57,6 +71,10 @@ class CurrentUserModel {
     'followersCount': followersCount,
     'followingCount': followingCount,
     'postsCount': postsCount,
+    'warningCount': warningCount,
+    'activeStrikesCount': activeStrikesCount,
+    'standing': standing,
+    'latestWarning': latestWarning,
   };
 }
 
@@ -504,6 +522,11 @@ class ApiClient {
         bio: _currentUser!.bio,
         followersCount: _currentUser!.followersCount,
         followingCount: _currentUser!.followingCount,
+        postsCount: _currentUser!.postsCount,
+        warningCount: _currentUser!.warningCount,
+        activeStrikesCount: _currentUser!.activeStrikesCount,
+        standing: _currentUser!.standing,
+        latestWarning: _currentUser!.latestWarning,
       );
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('news_share_current_user', jsonEncode(_currentUser!.toJson()));
@@ -524,6 +547,11 @@ class ApiClient {
         bio: _currentUser!.bio,
         followersCount: _currentUser!.followersCount,
         followingCount: _currentUser!.followingCount,
+        postsCount: _currentUser!.postsCount,
+        warningCount: _currentUser!.warningCount,
+        activeStrikesCount: _currentUser!.activeStrikesCount,
+        standing: _currentUser!.standing,
+        latestWarning: _currentUser!.latestWarning,
       );
     }
   }
@@ -654,6 +682,11 @@ class ApiClient {
 
   Future<void> deletePost(String postId) async {
     await _sendRequest('DELETE', '/posts/$postId');
+  }
+
+  Future<Map<String, dynamic>> getPostById(String postId) async {
+    final res = await _sendRequest('GET', '/posts/$postId');
+    return res is Map<String, dynamic> ? res : {};
   }
 
   // ===================== LIKES =====================
@@ -955,6 +988,51 @@ class ApiClient {
       return List<Map<String, dynamic>>.from(res);
     }
     return [];
+  }
+
+  Future<Map<String, dynamic>> getMyWarningById(String warningId) async {
+    final res = await _sendRequest('GET', '/me/warnings/$warningId');
+    return res is Map<String, dynamic> ? res : {};
+  }
+
+  Future<List<Map<String, dynamic>>> getMyViolations() async {
+    final res = await _sendRequest('GET', '/me/violations');
+    if (res is List) {
+      return List<Map<String, dynamic>>.from(res);
+    }
+    return [];
+  }
+
+  Future<Map<String, dynamic>> getMyStrikes() async {
+    final res = await _sendRequest('GET', '/me/strikes');
+    return res is Map<String, dynamic> ? res : {};
+  }
+
+  Future<List<Map<String, dynamic>>> getMyAppeals() async {
+    final res = await _sendRequest('GET', '/me/appeals');
+    if (res is List) {
+      return List<Map<String, dynamic>>.from(res);
+    }
+    return [];
+  }
+
+  Future<Map<String, dynamic>> submitAppeal({
+    required String targetType,
+    required String targetId,
+    required String reason,
+    String? details,
+  }) async {
+    final res = await _sendRequest(
+      'POST',
+      '/me/appeals',
+      body: {
+        'targetType': targetType,
+        'targetId': targetId,
+        'reason': reason,
+        if (details != null && details.trim().isNotEmpty) 'details': details.trim(),
+      },
+    );
+    return res is Map<String, dynamic> ? res : {};
   }
 
   Future<void> markActivityRead(String id) async {

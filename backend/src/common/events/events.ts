@@ -1,6 +1,10 @@
 export const EVENTS = {
   USER_FOLLOWED: 'user.followed',
+  USER_UNFOLLOWED: 'user.unfollowed',
+  USER_BLOCKED: 'user.blocked',
+  USER_WARNED: 'user.warned',
   POST_CREATED: 'post.created',
+  NOTIFICATION_CREATED: 'notification.created',
   USER_REGISTERED: 'user.registered',
   REPORT_CREATED: 'report.created',
   CASE_UPDATED: 'case.updated',
@@ -28,9 +32,40 @@ export class UserFollowedEvent {
   ) {}
 }
 
+export class UserUnfollowedEvent {
+  constructor(
+    public readonly followerId: string,
+    public readonly followingId: string,
+  ) {}
+}
+
+export class UserBlockedEvent {
+  constructor(
+    public readonly blockerId: string,
+    public readonly blockedId: string,
+  ) {}
+}
+
+export class UserWarnedEvent {
+  constructor(
+    public readonly userId: string,
+    public readonly message: string,
+    public readonly warningId?: string,
+    public readonly policyRef?: string | null,
+    public readonly caseId?: string | null,
+  ) {}
+}
+
 export class PostCreatedEvent {
   constructor(
     public readonly postId: string,
     public readonly authorId: string,
+  ) {}
+}
+
+export class NotificationCreatedEvent {
+  constructor(
+    public readonly userId: string,
+    public readonly notification: Record<string, any>,
   ) {}
 }

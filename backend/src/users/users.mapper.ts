@@ -52,12 +52,44 @@ export class ProfileResponseDto {
   isPrivate?: boolean;
 }
 
+export class UserWarningSummaryDto {
+  @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
+  id: string;
+
+  @ApiProperty({ example: 'Please review community guidelines.' })
+  message: string;
+
+  @ApiPropertyOptional({ example: 'COMMUNITY-STANDARDS-V1', nullable: true })
+  policyRef: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  violationId?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  caseId?: string | null;
+
+  @ApiProperty({ example: '2026-12-05T10:00:00.000Z' })
+  createdAt: string;
+}
+
 export class MeResponseDto extends ProfileResponseDto {
   @ApiProperty({ example: 'ada@example.com' })
   email: string;
 
   @ApiProperty({ example: 'USER', enum: ['USER', 'ADMIN', 'AUDITOR'] })
   role: string;
+
+  @ApiPropertyOptional({ example: 0 })
+  warningCount?: number;
+
+  @ApiPropertyOptional({ example: 0 })
+  activeStrikesCount?: number;
+
+  @ApiPropertyOptional({ example: 'GOOD' })
+  standing?: string;
+
+  @ApiPropertyOptional({ type: UserWarningSummaryDto, nullable: true })
+  latestWarning?: UserWarningSummaryDto | null;
 }
 
 export function toAuthor(profile: {
@@ -108,6 +140,10 @@ export function toMe(
     followersCount: number;
     followingCount: number;
     postsCount?: number;
+    warningCount?: number;
+    activeStrikesCount?: number;
+    standing?: string;
+    latestWarning?: UserWarningSummaryDto | null;
   },
 ): MeResponseDto {
   return {
@@ -121,5 +157,11 @@ export function toMe(
     followersCount: profile.followersCount,
     followingCount: profile.followingCount,
     postsCount: profile.postsCount,
+    ...(profile.warningCount !== undefined ? { warningCount: profile.warningCount } : {}),
+    ...(profile.activeStrikesCount !== undefined
+      ? { activeStrikesCount: profile.activeStrikesCount }
+      : {}),
+    ...(profile.standing !== undefined ? { standing: profile.standing } : {}),
+    ...(profile.latestWarning !== undefined ? { latestWarning: profile.latestWarning } : {}),
   };
 }

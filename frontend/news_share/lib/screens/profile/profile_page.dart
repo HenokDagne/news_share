@@ -23,6 +23,8 @@ import '../home/home_page.dart';
 import '../post/post_page.dart';
 import '../notification/notification_page.dart';
 import '../moderation/post_actions_sheet.dart';
+import '../moderation/account_status_screen.dart';
+import '../moderation/warning_details_screen.dart';
 import 'followers_following_page.dart';
 import '../privacy/privacy_and_safety_screen.dart';
 import '../activity/activity_page.dart';
@@ -54,6 +56,10 @@ class _ProfilePageState extends State<ProfilePage> {
   List<Map<String, dynamic>> _userPosts = [];
   List<Map<String, dynamic>> _savedPosts = [];
   List<Map<String, dynamic>> _suggestedUsers = [];
+  List<Map<String, dynamic>> _warnings = [];
+  int _warningCount = 0;
+  int _activeStrikesCount = 0;
+  String _standing = 'GOOD';
 
   bool _isFollowing = false;
   bool _isFollowingLoading = false;
@@ -101,16 +107,21 @@ class _ProfilePageState extends State<ProfilePage> {
         final me = await ApiClient.instance.getMe();
         final myId = ApiClient.instance.currentUserId ?? '';
 
-        // Load posts, saved posts, and suggested users in parallel
+        // Load posts, saved posts, suggested users, and account warnings in parallel
         final results = await Future.wait([
           ApiClient.instance.getUserPosts(myId).catchError((_) => <Map<String, dynamic>>[]),
           ApiClient.instance.getUsers(limit: 10).catchError((_) => <Map<String, dynamic>>[]),
           ApiClient.instance.getSavedPosts().catchError((_) => <Map<String, dynamic>>[]),
+          ApiClient.instance.getMyWarnings().catchError((_) => <Map<String, dynamic>>[]),
         ]);
 
-        final posts = results[0] as List<Map<String, dynamic>>;
-        final users = results[1] as List<Map<String, dynamic>>;
-        final saved = results[2] as List<Map<String, dynamic>>;
+        final posts = results[0];
+        final users = results[1];
+        final saved = results[2];
+        final warnings = results[3];
+        final resolvedWarnings = warnings.isNotEmpty
+            ? warnings
+            : (me.latestWarning != null ? [me.latestWarning!] : <Map<String, dynamic>>[]);
 
         if (mounted) {
           setState(() {
@@ -118,6 +129,10 @@ class _ProfilePageState extends State<ProfilePage> {
             _userPosts = posts;
             _savedPosts = saved;
             _suggestedUsers = users.where((u) => u['id'] != myId).toList();
+            _warnings = resolvedWarnings;
+            _warningCount = warnings.isNotEmpty ? warnings.length : me.warningCount;
+            _activeStrikesCount = me.activeStrikesCount;
+            _standing = me.standing;
             _postsCount = me.postsCount > 0 ? me.postsCount : posts.length;
             _followersCount = me.followersCount;
             _followingCount = me.followingCount;
@@ -863,6 +878,17 @@ class _ProfilePageState extends State<ProfilePage> {
                       },
                     ),
                     _buildSidebarTile(
+                      icon: Icons.verified_user_outlined,
+                      title: 'Account status & guidelines',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const AccountStatusScreen()),
+                        );
+                      },
+                    ),
+                    _buildSidebarTile(
                       icon: Icons.access_time,
                       title: 'Activity centre',
                       onTap: () {
@@ -1377,12 +1403,20 @@ class _ProfilePageState extends State<ProfilePage> {
                             'following',
                             onTap: () => _openFollowersFollowing(1),
                           ),
-                        ],
-                      ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+            ),
+
+              // ===================== 1B. TIKTOK-STYLE ACCOUNT WARNING INDICATOR =====================
+              if (_isOwnProfile &&
+                  (_warningCount > 0 || _activeStrikesCount > 0 || _standing != 'GOOD'))
+                Padding(
+                  padding: const EdgeInsets.only(left: 16, right: 16, top: 10),
+                  child: _buildAccountWarningIndicator(),
+                ),
 
               // ===================== 2. NAME & BIO (ADD NAME / ADD BIO) =====================
               Padding(
@@ -1902,7 +1936,10 @@ class _ProfilePageState extends State<ProfilePage> {
   // ----------------- WIDGET BUILDERS -----------------
 
   Widget _buildAvatar(String? avatarUrl) {
+    final hasWarning = _isOwnProfile &&
+        (_warningCount > 0 || _activeStrikesCount > 0 || _standing != 'GOOD');
     return Stack(
+      clipBehavior: Clip.none,
       children: [
         GestureDetector(
           onTap: _isOwnProfile ? _showAvatarPickerSheet : null,
@@ -1912,7 +1949,10 @@ class _ProfilePageState extends State<ProfilePage> {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: const Color(0xFF1E222B),
-              border: Border.all(color: Colors.white12, width: 1.5),
+              border: Border.all(
+                color: hasWarning ? const Color(0xFFE5484D).withOpacity(0.85) : Colors.white12,
+                width: hasWarning ? 2 : 1.5,
+              ),
             ),
             clipBehavior: Clip.antiAlias,
             child: (avatarUrl != null && avatarUrl.startsWith('http'))
@@ -1928,6 +1968,33 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
           ),
         ),
+        if (hasWarning)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: GestureDetector(
+              onTap: _showAccountWarningsDialog,
+              child: Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE5484D),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.black, width: 2),
+                ),
+                alignment: Alignment.center,
+                child: const Text(
+                  '!',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w900,
+                    height: 1.0,
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (_isOwnProfile)
           Positioned(
             bottom: 0,
@@ -1947,6 +2014,254 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildAccountWarningIndicator() {
+    final label = _activeStrikesCount > 0
+        ? 'Account Warning ($_activeStrikesCount ${_activeStrikesCount == 1 ? 'strike' : 'strikes'})'
+        : _warningCount > 1
+            ? 'Account Warning ($_warningCount)'
+            : 'Account Warning';
+
+    return GestureDetector(
+      onTap: () {
+        if (_warnings.length == 1) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => WarningDetailsScreen(initialWarning: _warnings.first),
+            ),
+          ).then((_) => _loadAllProfileData());
+        } else if (_warnings.isNotEmpty) {
+          _showAccountWarningsDialog();
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AccountStatusScreen()),
+          ).then((_) => _loadAllProfileData());
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE5484D).withOpacity(0.14),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: const Color(0xFFE5484D).withOpacity(0.45),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 16,
+              height: 16,
+              decoration: const BoxDecoration(
+                color: Color(0xFFE5484D),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: const Text(
+                '!',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  height: 1.0,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Color(0xFFFF6B81),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.1,
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Icon(
+              Icons.chevron_right,
+              size: 16,
+              color: Color(0xFFFF6B81),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showAccountWarningsDialog() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFF161920),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFE5484D),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      '!',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Account warning',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white54),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Your account has received a moderation warning for violating community guidelines.',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              if (_warnings.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _warnings.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final w = _warnings[idx];
+                      final msg = w['message']?.toString() ?? 'Community guidelines warning issued.';
+                      final ref = w['policyRef']?.toString();
+                      final createdAt = w['createdAt']?.toString().split('T').first ?? '';
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => WarningDetailsScreen(initialWarning: w),
+                            ),
+                          ).then((_) => _loadAllProfileData());
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1E222B),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: const Color(0xFFE5484D).withOpacity(0.35),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      msg,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                  const Icon(Icons.chevron_right, color: Colors.white54, size: 18),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  if (ref != null && ref.isNotEmpty)
+                                    Text(
+                                      'Policy: $ref',
+                                      style: const TextStyle(color: Colors.white54, fontSize: 11),
+                                    ),
+                                  if (createdAt.isNotEmpty)
+                                    Text(
+                                      createdAt,
+                                      style: const TextStyle(color: Colors.white38, fontSize: 11),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFE5484D),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const AccountStatusScreen()),
+                    ).then((_) => _loadAllProfileData());
+                  },
+                  child: const Text(
+                    'Account Status & Appeals',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

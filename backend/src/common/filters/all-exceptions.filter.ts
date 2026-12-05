@@ -58,6 +58,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
           statusCode = HttpStatus.NOT_FOUND;
           error = 'Not Found';
           message = 'Requested record was not found.';
+        } else if (exception.code === 'P2028') {
+          statusCode = HttpStatus.SERVICE_UNAVAILABLE;
+          error = 'Service Unavailable';
+          message = 'Database transaction timed out. Please try again.';
         } else {
           statusCode = HttpStatus.BAD_REQUEST;
           error = 'Bad Request';

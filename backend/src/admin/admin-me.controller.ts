@@ -62,6 +62,7 @@ export class AdminMeController {
             'ADMINS_MANAGE',
             'AUDIT_VIEW',
             'AUDIT_EXPORT',
+            'ENFORCEMENT_POLICY_MANAGE',
           ]
         : profile?.permissions.map((p) => p.permission) || [],
     };

@@ -129,6 +129,25 @@ export class ReportsService {
       });
 
       const now = new Date();
+      let isAlreadyReviewedPost = false;
+
+      // Never re-open or create a new PENDING case for an already-reviewed post.
+      // Attach new reports to the existing moderation record so they appear in history/resolved reports.
+      if (!reportCase && t.type === 'POST') {
+        const reviewedCase = await tx.reportCase.findFirst({
+          where: {
+            targetKey,
+            status: {
+              in: [CaseStatus.ACTION_TAKEN, CaseStatus.RESOLVED, CaseStatus.REJECTED],
+            },
+          },
+          orderBy: [{ closedAt: 'desc' }, { lastReportedAt: 'desc' }],
+        });
+        if (reviewedCase) {
+          reportCase = reviewedCase;
+          isAlreadyReviewedPost = true;
+        }
+      }
 
       if (!reportCase) {
         const priorViolations = await tx.reportCase.count({
@@ -173,9 +192,9 @@ export class ReportsService {
         where: { id: reportCase.id },
         data: {
           reportCount: { increment: 1 },
-          priorityScore: { increment: weight },
+          ...(isAlreadyReviewedPost ? {} : { priorityScore: { increment: weight } }),
           lastReportedAt: now,
-          ...(weight > currentTopWeight ? { topReason: dto.reason } : {}),
+          ...( !isAlreadyReviewedPost && weight > currentTopWeight ? { topReason: dto.reason } : {}),
         },
       });
 

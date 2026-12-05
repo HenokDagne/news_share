@@ -5,7 +5,27 @@ export class NotificationResponseDto {
   @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
   id: string;
 
-  @ApiProperty({ example: 'new_post', enum: ['follow', 'new_post'] })
+  @ApiProperty({
+    example: 'new_post',
+    enum: [
+      'follow',
+      'new_post',
+      'admin_warning',
+      'strike_issued',
+      'feature_restricted',
+      'post_removed',
+      'post_restored',
+      'account_deactivated',
+      'account_suspended',
+      'account_banned',
+      'account_activated',
+      'appeal_submitted',
+      'appeal_approved',
+      'appeal_rejected',
+      'violation_reversed',
+      'report_update',
+    ],
+  })
   type: string;
 
   @ApiPropertyOptional({ example: 'A user you follow posted something new!', nullable: true })

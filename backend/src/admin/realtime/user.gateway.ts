@@ -149,6 +149,11 @@ export class UserGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server?.to(`user:${event.userId}`).emit('activity.new', event.activity);
   }
 
+  @OnEvent(EVENTS.NOTIFICATION_CREATED)
+  onNotificationCreated(event: { userId: string; notification: any }) {
+    this.server?.to(`user:${event.userId}`).emit('notification.new', event.notification);
+  }
+
   @OnEvent(EVENTS.DIRECT_MESSAGE_CREATED)
   onDirectMessageCreated(event: { message: any; recipientId: string; senderId: string; conversationId: string }) {
     const payload = event.message;

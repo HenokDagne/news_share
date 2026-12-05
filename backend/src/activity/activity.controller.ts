@@ -61,6 +61,16 @@ export class ActivityController {
     return this.activityService.getMyWarnings(me);
   }
 
+  @Get('warnings/:id')
+  @ApiOperation({ summary: 'Get detailed administrative warning and reported post context' })
+  @ApiResponse({ status: 200, description: 'Warning details' })
+  getMyWarningById(
+    @CurrentUser('id') me: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.activityService.getMyWarningById(me, id);
+  }
+
   @Get('account-status')
   @ApiOperation({ summary: 'Get current account standing and warning count' })
   @ApiResponse({ status: 200, description: 'Account status overview' })

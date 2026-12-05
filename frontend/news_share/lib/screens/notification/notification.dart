@@ -3,7 +3,6 @@
   builds safe avatar widgets with fallbacks, and links to the Profile page.
 */
 import 'package:flutter/material.dart';
-import '../profile/profile_page.dart';
 import 'push_notification.dart';
 import '../../services/api_client.dart';
 
@@ -77,16 +76,17 @@ class NotificationData {
     String rawMessage = (json['message'] ?? '').toString();
     final notifType = json['type']?.toString();
 
-    // Dynamically format like real-life social media if actor is present
+    // Format follow and new_post dynamically while preserving server messages for
+    // likes, comments, replies, mentions, direct messages, warnings, and reports.
     String displayMessage = rawMessage;
     if (actorUsername != null && actorUsername.isNotEmpty) {
       final displayName = (actorFullName != null && actorFullName.isNotEmpty)
           ? '$actorFullName (@$actorUsername)'
           : '@$actorUsername';
 
-      if (notifType == 'follow' || rawMessage.toLowerCase().contains('follower') || rawMessage.toLowerCase().contains('following')) {
+      if (notifType == 'follow') {
         displayMessage = '$displayName started following you';
-      } else if (notifType == 'new_post' || rawMessage.toLowerCase().contains('posted')) {
+      } else if (notifType == 'new_post') {
         displayMessage = '$displayName published a new post';
       }
     }
@@ -99,6 +99,21 @@ class NotificationData {
       isRead: json['isRead'] == true || json['is_read'] == true,
       postId: json['postId']?.toString(),
       type: notifType,
+      actorId: actorId,
+      actorUsername: actorUsername,
+      actorFullName: actorFullName,
+    );
+  }
+
+  NotificationData copyWith({bool? isRead}) {
+    return NotificationData(
+      id: id,
+      avatar: avatar,
+      message: message,
+      time: time,
+      isRead: isRead ?? this.isRead,
+      postId: postId,
+      type: type,
       actorId: actorId,
       actorUsername: actorUsername,
       actorFullName: actorFullName,
@@ -119,28 +134,35 @@ class NotificationData {
             ? actorUsername!.trim()[0].toUpperCase()
             : 'U');
 
-    final Widget avatarWidget = avatar.isEmpty
-        ? CircleAvatar(
-            radius: size / 2,
-            backgroundColor: _avatarColor(actorUsername ?? 'user'),
-            child: Text(
-              initial,
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: size * 0.42,
+    final Widget avatarWidget;
+    final bool isEnforcementType = type == 'admin_warning' ||
+        type == 'warning' ||
+        type == 'strike_issued' ||
+        type == 'feature_restricted' ||
+        type == 'appeal_submitted' ||
+        type == 'appeal_approved' ||
+        type == 'appeal_rejected' ||
+        type == 'violation_reversed';
+
+    if (type == 'DIRECT_MESSAGE' || type == 'direct_message' || type == 'message' || type == 'new_message') {
+      return avatar.isEmpty
+          ? CircleAvatar(
+              radius: size / 2,
+              backgroundColor: const Color(0xFF1E3A8A),
+              child: Icon(
+                Icons.chat_bubble_outline,
+                color: const Color(0xFF60A5FA),
+                size: size * 0.46,
               ),
-            ),
-          )
-        : ClipRRect(
-            borderRadius: BorderRadius.circular(size / 2),
-            child: Image.network(
-              avatar,
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) {
-                return CircleAvatar(
+            )
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(size / 2),
+              child: Image.network(
+                avatar,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => CircleAvatar(
                   radius: size / 2,
                   backgroundColor: _avatarColor(actorUsername ?? 'user'),
                   child: Text(
@@ -151,21 +173,83 @@ class NotificationData {
                       fontSize: size * 0.42,
                     ),
                   ),
-                );
-              },
-            ),
-          );
+                ),
+              ),
+            );
+    }
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(size / 2),
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const ProfilePage()),
-        );
-      },
-      child: avatarWidget,
-    );
+    if (type == 'admin_warning' || type == 'warning' || type == 'strike_issued') {
+      avatarWidget = CircleAvatar(
+        radius: size / 2,
+        backgroundColor: const Color(0xFF3A151E),
+        child: Icon(
+          Icons.warning_amber_rounded,
+          color: const Color(0xFFFE2C55),
+          size: size * 0.52,
+        ),
+      );
+    } else if (isEnforcementType ||
+        type == 'post_removed' ||
+        type == 'post_restored' ||
+        type == 'report_update' ||
+        (type != null && type!.startsWith('account_'))) {
+      final bool isPositive = type == 'post_restored' ||
+          type == 'account_activated' ||
+          type == 'appeal_approved' ||
+          type == 'violation_reversed';
+      avatarWidget = CircleAvatar(
+        radius: size / 2,
+        backgroundColor: const Color(0xFF1F2937),
+        child: Icon(
+          isPositive ? Icons.verified_user_outlined : Icons.shield_outlined,
+          color: isPositive ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+          size: size * 0.5,
+        ),
+      );
+    } else {
+      avatarWidget = avatar.isEmpty
+          ? CircleAvatar(
+              radius: size / 2,
+              backgroundColor: _avatarColor(actorUsername ?? 'user'),
+              child: Text(
+                initial,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: size * 0.42,
+                ),
+              ),
+            )
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(size / 2),
+              child: Image.network(
+                avatar,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) {
+                  return CircleAvatar(
+                    radius: size / 2,
+                    backgroundColor: _avatarColor(actorUsername ?? 'user'),
+                    child: Text(
+                      initial,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: size * 0.42,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            );
+    }
+
+    if (actorId == null || actorId!.isEmpty) {
+      return avatarWidget;
+    }
+
+    return avatarWidget;
   }
 
   static Color _avatarColor(String text) {

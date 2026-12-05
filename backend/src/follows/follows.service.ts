@@ -4,9 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { RestrictionType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RestrictionService } from '../enforcement/restriction.service';
 import { toProfile } from '../users/users.mapper';
-import { EVENTS, UserFollowedEvent } from '../common/events/events';
+import { EVENTS, UserFollowedEvent, UserUnfollowedEvent } from '../common/events/events';
 import { cursorArgs, toPage } from '../common/utils/pagination.util';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -15,6 +17,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 export class FollowsService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly restrictions: RestrictionService,
     private readonly events: EventEmitter2,
   ) {}
 
@@ -25,6 +28,7 @@ export class FollowsService {
   }
 
   async follow(me: string, targetId: string) {
+    await this.restrictions.assertNoFeatureRestriction(me, RestrictionType.INTERACTION_RESTRICTION);
     this.validateUuid(targetId);
     if (me === targetId) {
       throw new BadRequestException('Cannot follow yourself');
@@ -103,7 +107,7 @@ export class FollowsService {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
-      await tx.follow.deleteMany({
+      const deleted = await tx.follow.deleteMany({
         where: {
           followerId: me,
           followingId: targetId,
@@ -126,10 +130,18 @@ export class FollowsService {
       });
 
       return {
+        removed: deleted.count > 0,
         targetFollowers,
         myFollowing,
       };
     });
+
+    if (result.removed) {
+      this.events.emit(
+        EVENTS.USER_UNFOLLOWED,
+        new UserUnfollowedEvent(me, targetId),
+      );
+    }
 
     return {
       following: false,

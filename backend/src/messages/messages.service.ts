@@ -7,9 +7,11 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { RestrictionType } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { RestrictionService } from '../enforcement/restriction.service';
 import { UserGateway } from '../admin/realtime/user.gateway';
 import { EVENTS } from '../common/events/events';
 import { SendMessageDto } from './dto/send-message.dto';
@@ -37,14 +39,19 @@ export class MessagesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly restrictions: RestrictionService,
     private readonly events: EventEmitter2,
     private readonly userGateway: UserGateway,
   ) {}
 
   /**
-   * Asserts whether senderId is allowed to message recipientId based on blocks and privacy.
+   * Asserts whether senderId is allowed to message recipientId based on restrictions, blocks, and privacy.
    */
   async assertCanMessage(senderId: string, recipientId: string): Promise<void> {
+    await this.restrictions.assertNoFeatureRestriction(
+      senderId,
+      RestrictionType.MESSAGE_RESTRICTION,
+    );
     if (senderId === recipientId) {
       throw new BadRequestException('Cannot message yourself');
     }

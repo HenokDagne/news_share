@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../../services/api_client.dart';
 
 class ActivityPage extends StatefulWidget {
-  const ActivityPage({super.key});
+  final int initialTabIndex;
+
+  const ActivityPage({super.key, this.initialTabIndex = 0});
 
   @override
   State<ActivityPage> createState() => _ActivityPageState();
@@ -20,7 +22,8 @@ class _ActivityPageState extends State<ActivityPage> with SingleTickerProviderSt
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    final safeIndex = widget.initialTabIndex.clamp(0, 2);
+    _tabController = TabController(length: 3, vsync: this, initialIndex: safeIndex);
     _loadAllData();
   }
 

@@ -16,6 +16,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RestrictionService } from '../../enforcement/restriction.service';
 import { AuditService } from '../../audit/audit.service';
 import { SessionService } from '../../auth/session.service';
+import { NotificationsService } from '../../notifications/notifications.service';
+import { NotificationResponseDto } from '../../notifications/dto/notification-response.dto';
 import { AuthUser } from '../../permissions/permissions.guard';
 import { RANK } from '../../permissions/permissions.catalog';
 import { BanUserDto, DeleteUserDto, WarnUserDto } from './dto/user-management.dto';
@@ -28,6 +30,7 @@ export class AdminUsersService {
     private readonly restrictions: RestrictionService,
     private readonly audit: AuditService,
     private readonly sessions: SessionService,
+    private readonly notifications: NotificationsService,
     private readonly events: EventEmitter2,
   ) {}
 
@@ -172,6 +175,19 @@ export class AdminUsersService {
           orderBy: { createdAt: 'desc' },
           take: 10,
         },
+        violations: {
+          orderBy: { confirmedAt: 'desc' },
+          take: 15,
+          include: { strike: true },
+        },
+        strikes: {
+          orderBy: { issuedAt: 'desc' },
+          take: 15,
+        },
+        appeals: {
+          orderBy: { createdAt: 'desc' },
+          take: 10,
+        },
         actionsAgainst: {
           orderBy: { createdAt: 'desc' },
           take: 10,
@@ -220,7 +236,9 @@ export class AdminUsersService {
     if (!target) throw new NotFoundException('User not found');
     this.assertCanTarget(actor, target);
 
-    return this.prisma.$transaction(async (tx) => {
+    let notification: NotificationResponseDto | null = null;
+
+    await this.prisma.$transaction(async (tx) => {
       await this.restrictions.lift(tx, {
         userId: id,
         liftedById: actor.id,
@@ -238,6 +256,12 @@ export class AdminUsersService {
         },
       });
 
+      notification = await this.notifications.createInTx(tx, {
+        userId: id,
+        type: 'account_activated',
+        message: 'Your account access has been reactivated.',
+      });
+
       await this.audit.logInTx(tx, {
         category: 'ADMIN_ACTION',
         action: 'USER_ACTIVATED',
@@ -245,15 +269,21 @@ export class AdminUsersService {
         resource: `user:${id}`,
         payload: { reason, targetUserId: id },
       });
-
-      return { status: 'ACTIVE' };
     });
+
+    if (notification) {
+      this.notifications.emitCreated(id, notification);
+    }
+
+    return { status: 'ACTIVE' };
   }
 
   async deactivateUser(actor: AuthUser, id: string, reason: string) {
     const target = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } });
     if (!target) throw new NotFoundException('User not found');
     this.assertCanTarget(actor, target);
+
+    let notification: NotificationResponseDto | null = null;
 
     const result = await this.prisma.$transaction(async (tx) => {
       const r = await this.restrictions.apply(tx, {
@@ -274,6 +304,12 @@ export class AdminUsersService {
         },
       });
 
+      notification = await this.notifications.createInTx(tx, {
+        userId: id,
+        type: 'account_deactivated',
+        message: 'Your account was placed on administrative hold.',
+      });
+
       await this.audit.logInTx(tx, {
         category: 'ADMIN_ACTION',
         action: 'USER_DEACTIVATED',
@@ -285,6 +321,9 @@ export class AdminUsersService {
       return r;
     });
 
+    if (notification) {
+      this.notifications.emitCreated(id, notification);
+    }
     await this.sessions.revokeAllForUser(id, 'ACCOUNT_DEACTIVATED');
     this.events.emit(EVENTS.RESTRICTION_APPLIED, { userId: id, type: 'DEACTIVATION' });
     return result;
@@ -295,8 +334,10 @@ export class AdminUsersService {
     if (!target) throw new NotFoundException('User not found');
     this.assertCanTarget(actor, target);
 
-    return this.prisma.$transaction(async (tx) => {
-      const warning = await tx.userWarning.create({
+    let notification: NotificationResponseDto | null = null;
+
+    const warning = await this.prisma.$transaction(async (tx) => {
+      const createdWarning = await tx.userWarning.create({
         data: {
           userId: id,
           issuedById: actor.id,
@@ -310,7 +351,7 @@ export class AdminUsersService {
           userId: id,
           type: 'WARNING_RECEIVED',
           refType: 'warning',
-          refId: warning.id,
+          refId: createdWarning.id,
           title: 'You received a community guidelines warning',
           body: dto.message,
           metadata: { policyRef: dto.policyRef },
@@ -328,16 +369,28 @@ export class AdminUsersService {
         },
       });
 
+      notification = await this.notifications.notifyAdminWarningInTx(tx, {
+        userId: id,
+        message: dto.message,
+        policyRef: dto.policyRef,
+      });
+
       await this.audit.logInTx(tx, {
         category: 'ADMIN_ACTION',
         action: 'USER_WARNED',
         userId: actor.id,
         resource: `user:${id}`,
-        payload: { warningId: warning.id, message: dto.message, policyRef: dto.policyRef },
+        payload: { warningId: createdWarning.id, message: dto.message, policyRef: dto.policyRef },
       });
 
-      return warning;
+      return createdWarning;
     });
+
+    if (notification) {
+      this.notifications.emitCreated(id, notification);
+    }
+
+    return warning;
   }
 
   async banUser(actor: AuthUser, id: string, dto: BanUserDto) {

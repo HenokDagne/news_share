@@ -16,8 +16,10 @@ import {
   RiskImpact,
   RiskLikelihood,
 } from '@prisma/client';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { EVENTS, UserBlockedEvent } from '../common/events/events';
 import {
   AcceptPolicyDto,
   BlockUserDto,
@@ -66,6 +68,7 @@ export class GovernanceService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async onModuleInit() {
@@ -1643,6 +1646,8 @@ In accordance with Article 33 of Ethiopian Personal Data Protection Proclamation
       resource: `User:${targetUserId}`,
       payload: { targetUserId, reason },
     });
+
+    this.events.emit(EVENTS.USER_BLOCKED, new UserBlockedEvent(userId, targetUserId));
 
     return block;
   }

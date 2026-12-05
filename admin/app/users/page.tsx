@@ -490,13 +490,18 @@ export default function UsersPage() {
                   <div>
                     <span className="text-gray-500">Total Posts:</span>
                     <p className="mt-1 font-semibold text-white">
-                      {selectedUser.postsCount ?? 0}
+                      {selectedUser.postsCount ?? selectedUser.profile?._count?.posts ?? 0}
                     </p>
                   </div>
                   <div>
                     <span className="text-gray-500">Reports Against:</span>
                     <p className="mt-1 font-semibold text-rose-400">
-                      {selectedUser.reportsAgainst ?? 0}
+                      {selectedUser.reportsAgainst ??
+                        selectedUser.casesAgainst?.reduce(
+                          (acc: number, c: any) => acc + (c.reportCount || 0),
+                          0,
+                        ) ??
+                        0}
                     </p>
                   </div>
                   <div>
@@ -517,32 +522,38 @@ export default function UsersPage() {
               </div>
 
               {/* Active Restriction */}
-              {selectedUser.activeRestriction && (
-                <div className="rounded-xl border border-rose-800/60 bg-rose-950/20 p-4">
-                  <div className="flex items-center gap-2 text-rose-400">
-                    <AlertTriangle className="h-4 w-4" />
-                    <h4 className="text-xs font-bold uppercase tracking-wider">
-                      Active Sanction: {selectedUser.activeRestriction.type}
-                    </h4>
+              {(() => {
+                const activeRestriction =
+                  selectedUser.activeRestriction ||
+                  selectedUser.restrictions?.find((r: any) => r.status === 'ACTIVE');
+                if (!activeRestriction) return null;
+                return (
+                  <div className="rounded-xl border border-rose-800/60 bg-rose-950/20 p-4">
+                    <div className="flex items-center gap-2 text-rose-400">
+                      <AlertTriangle className="h-4 w-4" />
+                      <h4 className="text-xs font-bold uppercase tracking-wider">
+                        Active Sanction: {activeRestriction.type}
+                      </h4>
+                    </div>
+                    <div className="mt-2 text-xs space-y-1">
+                      <p className="text-white">
+                        <strong>Public Reason:</strong>{' '}
+                        {activeRestriction.publicReason || 'None'}
+                      </p>
+                      <p className="text-gray-400">
+                        <strong>Internal Justification:</strong>{' '}
+                        {activeRestriction.reason}
+                      </p>
+                      <p className="text-gray-400">
+                        <strong>Expires:</strong>{' '}
+                        {activeRestriction.expiresAt
+                          ? new Date(activeRestriction.expiresAt).toLocaleString()
+                          : 'Permanent (No Expiry)'}
+                      </p>
+                    </div>
                   </div>
-                  <div className="mt-2 text-xs space-y-1">
-                    <p className="text-white">
-                      <strong>Public Reason:</strong>{' '}
-                      {selectedUser.activeRestriction.publicReason || 'None'}
-                    </p>
-                    <p className="text-gray-400">
-                      <strong>Internal Justification:</strong>{' '}
-                      {selectedUser.activeRestriction.reason}
-                    </p>
-                    <p className="text-gray-400">
-                      <strong>Expires:</strong>{' '}
-                      {selectedUser.activeRestriction.expiresAt
-                        ? new Date(selectedUser.activeRestriction.expiresAt).toLocaleString()
-                        : 'Permanent (No Expiry)'}
-                    </p>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Warnings History */}
               <div className="rounded-xl border border-[#232733] bg-[#181B22] p-4">
@@ -569,14 +580,46 @@ export default function UsersPage() {
                 </div>
               </div>
 
+              {/* Confirmed Violations & Strikes */}
+              <div className="rounded-xl border border-[#232733] bg-[#181B22] p-4">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400">
+                  Violations &amp; Strikes ({selectedUser.violations?.length || 0} violations •{' '}
+                  {selectedUser.strikes?.filter((s: any) => s.status === 'ACTIVE').length || 0} active strikes)
+                </h4>
+                <div className="mt-3 space-y-2">
+                  {selectedUser.violations?.length > 0 ? (
+                    selectedUser.violations.map((v: any) => (
+                      <div
+                        key={v.id}
+                        className="rounded-lg border border-[#232733] bg-[#12141A] p-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-amber-400">
+                            {v.category} ({v.severity})
+                          </span>
+                          <StatusBadge status={v.status} />
+                        </div>
+                        <p className="mt-1 text-gray-200">{v.reason}</p>
+                        <div className="mt-1 flex items-center justify-between text-[11px] text-gray-500">
+                          <span>Action: {v.actionTaken}</span>
+                          <span>{new Date(v.confirmedAt).toLocaleDateString()}</span>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-xs text-gray-500">No confirmed violations recorded.</p>
+                  )}
+                </div>
+              </div>
+
               {/* Moderation Actions History */}
               <div className="rounded-xl border border-[#232733] bg-[#181B22] p-4">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400">
                   Moderation Action Log
                 </h4>
                 <div className="mt-3 space-y-2">
-                  {selectedUser.actions?.length > 0 ? (
-                    selectedUser.actions.map((a: any) => (
+                  {(selectedUser.actions || selectedUser.actionsAgainst)?.length > 0 ? (
+                    (selectedUser.actions || selectedUser.actionsAgainst).map((a: any) => (
                       <div
                         key={a.id}
                         className="rounded-lg border border-[#232733] bg-[#12141A] p-2.5 text-xs"

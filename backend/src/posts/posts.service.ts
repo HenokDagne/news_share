@@ -5,8 +5,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { RestrictionType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { RestrictionService } from '../enforcement/restriction.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreatePostDto } from './dto/create-post.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { PostResponseDto } from './dto/post-response.dto';
@@ -31,6 +34,8 @@ export class PostsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly restrictions: RestrictionService,
+    private readonly notifications: NotificationsService,
     private readonly events: EventEmitter2,
   ) {}
 
@@ -95,6 +100,8 @@ export class PostsService {
   }
 
   async create(userId: string, dto: CreatePostDto, file?: Express.Multer.File) {
+    await this.restrictions.assertNoFeatureRestriction(userId, RestrictionType.POST_RESTRICTION);
+
     const title = dto.title?.trim() || null;
     const content = dto.content?.trim() || null;
 
@@ -355,6 +362,12 @@ export class PostsService {
       throw new ForbiddenException('You do not own this post');
     }
 
+    // Preserve admin warning notifications when a user removes their warned post
+    await this.prisma.notification.updateMany({
+      where: { postId: id, type: 'admin_warning' },
+      data: { postId: null },
+    });
+
     await this.prisma.post.delete({ where: { id } });
     await this.storage.safeDelete(post.imagePublicId);
   }
@@ -362,6 +375,7 @@ export class PostsService {
   // ===================== LIKE / UNLIKE =====================
 
   async like(userId: string, postId: string) {
+    await this.restrictions.assertNoFeatureRestriction(userId, RestrictionType.INTERACTION_RESTRICTION);
     if (!UUID_REGEX.test(postId)) {
       throw new BadRequestException('Invalid UUID');
     }
@@ -391,6 +405,10 @@ export class PostsService {
       update: {},
     });
 
+    if (post.userId !== userId) {
+      void this.notifications.notifyPostLiked(userId, post.userId, postId).catch(() => {});
+    }
+
     const likesCount = await this.prisma.like.count({ where: { postId } });
     return { liked: true, likesCount };
   }
@@ -414,6 +432,7 @@ export class PostsService {
   // ===================== COMMENTS =====================
 
   async addComment(userId: string, postId: string, dto: CreateCommentDto): Promise<CommentResponseDto> {
+    await this.restrictions.assertNoFeatureRestriction(userId, RestrictionType.COMMENT_RESTRICTION);
     if (!UUID_REGEX.test(postId)) {
       throw new BadRequestException('Invalid UUID');
     }
@@ -471,6 +490,10 @@ export class PostsService {
         author: { select: AUTHOR_SELECT },
       },
     });
+
+    void this.notifications
+      .notifyPostCommented(userId, post.userId, postId, dto.content.trim())
+      .catch(() => {});
 
     return {
       id: comment.id,

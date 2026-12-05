@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { RestrictionType, ViolationSeverity } from '@prisma/client';
 import {
   ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNotEmpty,
@@ -14,6 +16,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { EnforcementActionOverride } from '../../../enforcement/dto/enforcement.dto';
 
 export enum DecisionOutcome {
   DISMISS = 'DISMISS',
@@ -24,6 +27,9 @@ export enum DecisionOutcome {
 export enum ModerationDecisionActionType {
   REMOVE_POST = 'REMOVE_POST',
   WARN_USER = 'WARN_USER',
+  CONFIRM_VIOLATION = 'CONFIRM_VIOLATION',
+  RESTRICT_FEATURES = 'RESTRICT_FEATURES',
+  DEACTIVATE_USER = 'DEACTIVATE_USER',
   SUSPEND_USER = 'SUSPEND_USER',
   BAN_USER = 'BAN_USER',
 }
@@ -43,7 +49,7 @@ export class IndividualActionDto {
   @IsOptional()
   message?: string;
 
-  @ApiPropertyOptional({ description: 'Duration in days if type is SUSPEND_USER' })
+  @ApiPropertyOptional({ description: 'Duration in days if type is SUSPEND_USER or RESTRICT_FEATURES' })
   @IsInt()
   @Min(1)
   @Max(365)
@@ -54,6 +60,27 @@ export class IndividualActionDto {
   @IsString()
   @IsOptional()
   evidenceRef?: string;
+
+  @ApiPropertyOptional({ description: 'Violation category for CONFIRM_VIOLATION' })
+  @IsString()
+  @IsOptional()
+  category?: string;
+
+  @ApiPropertyOptional({ enum: ViolationSeverity })
+  @IsEnum(ViolationSeverity)
+  @IsOptional()
+  severity?: ViolationSeverity;
+
+  @ApiPropertyOptional({ enum: EnforcementActionOverride })
+  @IsEnum(EnforcementActionOverride)
+  @IsOptional()
+  enforcementAction?: EnforcementActionOverride;
+
+  @ApiPropertyOptional({ enum: RestrictionType, isArray: true })
+  @IsArray()
+  @IsEnum(RestrictionType, { each: true })
+  @IsOptional()
+  restrictionTypes?: RestrictionType[];
 }
 
 export class CaseDecisionDto {
@@ -74,6 +101,21 @@ export class CaseDecisionDto {
   @IsString()
   @IsOptional()
   policyRef?: string;
+
+  @ApiPropertyOptional({ example: 'HARASSMENT' })
+  @IsString()
+  @IsOptional()
+  violationCategory?: string;
+
+  @ApiPropertyOptional({ enum: ViolationSeverity })
+  @IsEnum(ViolationSeverity)
+  @IsOptional()
+  violationSeverity?: ViolationSeverity;
+
+  @ApiPropertyOptional({ default: false })
+  @IsBoolean()
+  @IsOptional()
+  confirmViolation?: boolean;
 
   @ApiPropertyOptional({
     type: [IndividualActionDto],

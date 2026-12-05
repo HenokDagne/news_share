@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,16 +11,39 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { EVENTS } from '../common/events/events';
 
-const STATUS_FOR: Record<RestrictionType, UserStatus> = {
+const ACCOUNT_STATUS_FOR: Partial<Record<RestrictionType, UserStatus>> = {
   DEACTIVATION: UserStatus.DEACTIVATED,
   SUSPENSION: UserStatus.SUSPENDED,
   BAN: UserStatus.BANNED,
 };
 
-const SEVERITY: Record<RestrictionType, number> = {
+const ACCOUNT_SEVERITY: Partial<Record<RestrictionType, number>> = {
   DEACTIVATION: 1,
   SUSPENSION: 2,
   BAN: 3,
+};
+
+export const ACCOUNT_LEVEL_TYPES: RestrictionType[] = [
+  RestrictionType.DEACTIVATION,
+  RestrictionType.SUSPENSION,
+  RestrictionType.BAN,
+];
+
+export const FEATURE_LEVEL_TYPES: RestrictionType[] = [
+  RestrictionType.POST_RESTRICTION,
+  RestrictionType.COMMENT_RESTRICTION,
+  RestrictionType.MESSAGE_RESTRICTION,
+  RestrictionType.INTERACTION_RESTRICTION,
+];
+
+const FEATURE_LABELS: Record<RestrictionType, string> = {
+  DEACTIVATION: 'Account deactivated',
+  SUSPENSION: 'Account temporarily suspended',
+  BAN: 'Account permanently banned',
+  POST_RESTRICTION: 'Creating posts is temporarily restricted',
+  COMMENT_RESTRICTION: 'Commenting is temporarily restricted',
+  MESSAGE_RESTRICTION: 'Direct messaging is temporarily restricted',
+  INTERACTION_RESTRICTION: 'Following and post interactions are temporarily restricted',
 };
 
 @Injectable()
@@ -30,10 +54,14 @@ export class RestrictionService {
     private readonly audit: AuditService,
   ) {}
 
+  static isAccountLevel(type: RestrictionType): boolean {
+    return ACCOUNT_LEVEL_TYPES.includes(type);
+  }
+
   /**
    * Applies an administrative restriction inside a transaction.
-   * If a weaker active restriction exists, it is superseded and lifted.
-   * If a stricter active restriction exists, a conflict is thrown.
+   * Account-level restrictions supersede weaker account-level restrictions and update User.status.
+   * Feature-level restrictions allow multiple distinct feature types concurrently and keep User.status ACTIVE.
    */
   async apply(
     tx: Prisma.TransactionClient,
@@ -46,35 +74,63 @@ export class RestrictionService {
       policyRef?: string;
       imposedById: string;
       caseId?: string;
+      violationId?: string;
       expiresAt?: Date | null;
     },
   ) {
-    if (p.type === RestrictionType.SUSPENSION && !p.expiresAt) {
-      throw new BadRequestException('A temporary suspension requires an expiration date (expiresAt)');
+    const isAccountLevel = RestrictionService.isAccountLevel(p.type);
+    const requiresExpiry =
+      p.type === RestrictionType.SUSPENSION || !isAccountLevel;
+
+    if (requiresExpiry && !p.expiresAt) {
+      throw new BadRequestException(
+        'Temporary suspensions and feature restrictions require an expiration date (expiresAt)',
+      );
     }
-    if (p.type !== RestrictionType.SUSPENSION && p.expiresAt) {
-      throw new BadRequestException('Only suspensions can have an expiration date');
+    if ((p.type === RestrictionType.BAN || p.type === RestrictionType.DEACTIVATION) && p.expiresAt) {
+      throw new BadRequestException('Permanent bans and deactivations cannot have an expiration date');
     }
 
-    // Serialize restrictions on this user using PostgreSQL advisory transaction lock
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'restriction:' + p.userId}))`;
 
-    const active = await tx.userRestriction.findFirst({
-      where: { userId: p.userId, status: RestrictionStatus.ACTIVE },
-    });
+    if (isAccountLevel) {
+      const activeAccount = await tx.userRestriction.findFirst({
+        where: {
+          userId: p.userId,
+          status: RestrictionStatus.ACTIVE,
+          type: { in: ACCOUNT_LEVEL_TYPES },
+        },
+      });
 
-    if (active) {
-      if (SEVERITY[active.type] > SEVERITY[p.type]) {
-        throw new ConflictException('A more severe restriction is already active on this user');
+      if (activeAccount) {
+        const curSev = ACCOUNT_SEVERITY[activeAccount.type] ?? 0;
+        const nextSev = ACCOUNT_SEVERITY[p.type] ?? 0;
+        if (curSev > nextSev) {
+          throw new ConflictException('A more severe restriction is already active on this user');
+        }
+        await tx.userRestriction.update({
+          where: { id: activeAccount.id },
+          data: {
+            status: RestrictionStatus.LIFTED,
+            liftedAt: new Date(),
+            liftedById: p.imposedById,
+            liftReason: 'Superseded by higher or updated restriction',
+          },
+        });
       }
-      // Supersede current active restriction
-      await tx.userRestriction.update({
-        where: { id: active.id },
+    } else {
+      // Feature-level: supersede only active restriction of the same feature type
+      await tx.userRestriction.updateMany({
+        where: {
+          userId: p.userId,
+          status: RestrictionStatus.ACTIVE,
+          type: p.type,
+        },
         data: {
           status: RestrictionStatus.LIFTED,
           liftedAt: new Date(),
           liftedById: p.imposedById,
-          liftReason: 'Superseded by higher or updated restriction',
+          liftReason: 'Superseded by updated feature restriction',
         },
       });
     }
@@ -85,38 +141,34 @@ export class RestrictionService {
         type: p.type,
         status: RestrictionStatus.ACTIVE,
         reason: p.reason,
-        publicReason: p.publicReason || null,
+        publicReason: p.publicReason || FEATURE_LABELS[p.type] || null,
         evidenceRef: p.evidenceRef || null,
         policyRef: p.policyRef || null,
         imposedById: p.imposedById,
         caseId: p.caseId || null,
+        violationId: p.violationId || null,
         startsAt: new Date(),
         expiresAt: p.expiresAt ?? null,
       },
     });
 
-    // Update User.status cache
-    await tx.user.update({
-      where: { id: p.userId },
-      data: {
-        status: STATUS_FOR[p.type],
-        statusUpdatedAt: new Date(),
-      },
-    });
+    if (isAccountLevel && ACCOUNT_STATUS_FOR[p.type]) {
+      await tx.user.update({
+        where: { id: p.userId },
+        data: {
+          status: ACCOUNT_STATUS_FOR[p.type],
+          statusUpdatedAt: new Date(),
+        },
+      });
+    }
 
-    // Record UserActivity notice for the user
     await tx.userActivity.create({
       data: {
         userId: p.userId,
         type: 'RESTRICTION_APPLIED',
         refType: 'restriction',
         refId: restriction.id,
-        title:
-          p.type === RestrictionType.BAN
-            ? 'Your account was permanently banned'
-            : p.type === RestrictionType.SUSPENSION
-            ? 'Your account was temporarily suspended'
-            : 'Your account was placed on administrative hold',
+        title: FEATURE_LABELS[p.type] || 'Account restriction applied',
         body: p.publicReason || 'An administrative restriction was applied.',
         metadata: {
           expiresAt: p.expiresAt ?? null,
@@ -129,7 +181,8 @@ export class RestrictionService {
   }
 
   /**
-   * Lifts an active restriction inside a transaction.
+   * Lifts an active restriction (specific restrictionId, specific types, or all active restrictions).
+   * Restores User.status to ACTIVE when no account-level restriction remains active.
    */
   async lift(
     tx: Prisma.TransactionClient,
@@ -138,52 +191,69 @@ export class RestrictionService {
       liftedById: string | null;
       reason: string;
       status?: 'LIFTED' | 'EXPIRED';
+      restrictionId?: string;
+      types?: RestrictionType[];
     },
   ) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'restriction:' + p.userId}))`;
 
-    const active = await tx.userRestriction.findFirst({
-      where: { userId: p.userId, status: RestrictionStatus.ACTIVE },
-    });
+    const where: Prisma.UserRestrictionWhereInput = {
+      userId: p.userId,
+      status: RestrictionStatus.ACTIVE,
+      ...(p.restrictionId ? { id: p.restrictionId } : {}),
+      ...(p.types && p.types.length > 0 ? { type: { in: p.types } } : {}),
+    };
 
-    if (!active) {
+    const activeList = await tx.userRestriction.findMany({ where });
+    if (activeList.length === 0) {
       throw new NotFoundException('No active restriction found for this user');
     }
 
-    const updated = await tx.userRestriction.update({
-      where: { id: active.id },
+    const nextStatus = p.status === 'EXPIRED' ? RestrictionStatus.EXPIRED : RestrictionStatus.LIFTED;
+    await tx.userRestriction.updateMany({
+      where: { id: { in: activeList.map((a) => a.id) } },
       data: {
-        status: p.status === 'EXPIRED' ? RestrictionStatus.EXPIRED : RestrictionStatus.LIFTED,
+        status: nextStatus,
         liftedAt: new Date(),
         liftedById: p.liftedById,
         liftReason: p.reason,
       },
     });
 
-    await tx.user.update({
-      where: { id: p.userId },
-      data: {
-        status: UserStatus.ACTIVE,
-        statusUpdatedAt: new Date(),
+    const remainingAccountRestriction = await tx.userRestriction.findFirst({
+      where: {
+        userId: p.userId,
+        status: RestrictionStatus.ACTIVE,
+        type: { in: ACCOUNT_LEVEL_TYPES },
       },
     });
+
+    if (!remainingAccountRestriction) {
+      await tx.user.update({
+        where: { id: p.userId },
+        data: {
+          status: UserStatus.ACTIVE,
+          statusUpdatedAt: new Date(),
+        },
+      });
+    }
 
     await tx.userActivity.create({
       data: {
         userId: p.userId,
         type: 'RESTRICTION_LIFTED',
         refType: 'restriction',
-        refId: active.id,
-        title: 'Your account access has been restored',
-        body: 'The previous restriction on your account has ended or was lifted.',
+        refId: activeList[0].id,
+        title: 'Account restriction lifted',
+        body: 'A restriction on your account has ended or was lifted.',
       },
     });
 
-    return updated;
+    return activeList[0];
   }
 
   /**
-   * Handles expiry of a temporary suspension (called by sweep or lazy check).
+   * Handles expiry of a temporary suspension or feature restriction.
    */
   async expire(restrictionId: string) {
     const r = await this.prisma.userRestriction.findUnique({
@@ -197,8 +267,9 @@ export class RestrictionService {
     await this.prisma.$transaction(async (tx) => {
       await this.lift(tx, {
         userId: r.userId,
+        restrictionId: r.id,
         liftedById: null,
-        reason: 'Temporary suspension expired automatically',
+        reason: 'Temporary restriction expired automatically',
         status: 'EXPIRED',
       });
 
@@ -211,6 +282,67 @@ export class RestrictionService {
       });
     });
 
-    this.events.emit(EVENTS.RESTRICTION_LIFTED, { userId: r.userId });
+    this.events.emit(EVENTS.RESTRICTION_LIFTED, { userId: r.userId, type: r.type });
+  }
+
+  /**
+   * Centralized backend API enforcement check for feature restrictions.
+   * Lazily expires due restrictions and blocks restricted actions with 403.
+   */
+  async assertNoFeatureRestriction(userId: string, type: RestrictionType): Promise<void> {
+    const active = await this.prisma.userRestriction.findFirst({
+      where: {
+        userId,
+        type,
+        status: RestrictionStatus.ACTIVE,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!active) return;
+
+    if (active.expiresAt && active.expiresAt <= new Date()) {
+      await this.expire(active.id);
+      return;
+    }
+
+    const untilMsg = active.expiresAt
+      ? ` until ${active.expiresAt.toISOString()}`
+      : '';
+
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'Forbidden',
+      code: 'FEATURE_RESTRICTED',
+      restrictionType: type,
+      message: `${FEATURE_LABELS[type] || 'This action is restricted'}${untilMsg}.`,
+      restriction: {
+        id: active.id,
+        type: active.type,
+        publicReason: active.publicReason || FEATURE_LABELS[type],
+        startsAt: active.startsAt,
+        expiresAt: active.expiresAt,
+      },
+    });
+  }
+
+  async getActiveRestrictionsForUser(userId: string) {
+    const rows = await this.prisma.userRestriction.findMany({
+      where: {
+        userId,
+        status: RestrictionStatus.ACTIVE,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const active: typeof rows = [];
+    for (const r of rows) {
+      if (r.expiresAt && r.expiresAt <= new Date()) {
+        await this.expire(r.id);
+      } else {
+        active.push(r);
+      }
+    }
+    return active;
   }
 }

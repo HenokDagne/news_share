@@ -47,12 +47,17 @@ enum Permission {
   PRIVACY_MANAGE
   INCIDENTS_MANAGE
   CHANGES_MANAGE
+  ENFORCEMENT_POLICY_MANAGE
 }
 
 enum RestrictionType {
   DEACTIVATION
   SUSPENSION
   BAN
+  POST_RESTRICTION
+  COMMENT_RESTRICTION
+  MESSAGE_RESTRICTION
+  INTERACTION_RESTRICTION
 }
 
 enum RestrictionStatus {
@@ -95,6 +100,12 @@ enum ModerationActionType {
   REMOVE_POST
   RESTORE_POST
   WARN_USER
+  CONFIRM_VIOLATION
+  ISSUE_STRIKE
+  RESTRICT_FEATURES
+  REVERSE_VIOLATION
+  APPROVE_APPEAL
+  REJECT_APPEAL
   SUSPEND_USER
   BAN_USER
   UNBAN_USER
@@ -108,12 +119,51 @@ enum ActivityType {
   REPORT_SUBMITTED
   REPORT_STATUS_CHANGED
   WARNING_RECEIVED
+  STRIKE_ISSUED
+  STRIKE_EXPIRED
+  VIOLATION_REVERSED
+  APPEAL_SUBMITTED
+  APPEAL_DECIDED
   RESTRICTION_APPLIED
   RESTRICTION_LIFTED
   POST_REMOVED
   POST_RESTORED
   ACCOUNT_STATUS_CHANGED
   PASSWORD_CHANGED
+}
+
+enum ViolationSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ViolationStatus {
+  CONFIRMED
+  REVERSED
+  EXPIRED
+}
+
+enum StrikeStatus {
+  ACTIVE
+  EXPIRED
+  APPEALED_REVERSED
+  REVOKED
+}
+
+enum AppealTargetType {
+  VIOLATION
+  STRIKE
+  WARNING
+  RESTRICTION
+}
+
+enum AppealStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
 }
 
 model User {
@@ -146,6 +196,9 @@ model User {
   permissions       UserPermission[]
   restrictions      UserRestriction[]
   warnings          UserWarning[]
+  violations        Violation[]            @relation("UserViolations")
+  strikes           UserStrike[]           @relation("UserStrikes")
+  appeals           ModerationAppeal[]     @relation("UserAppeals")
   activities        UserActivity[]
   notInterested     NotInterested[]
   savedPosts        SavedPost[]
@@ -279,6 +332,7 @@ model Post {
   likes             Like[]
   comments          Comment[]
   cases             ReportCase[]
+  violations        Violation[]
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc), id(sort: Desc)])
@@ -432,44 +486,173 @@ model UserPermission {
 }
 
 model UserRestriction {
-  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId        String            @map("user_id") @db.Uuid
+  id            String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String             @map("user_id") @db.Uuid
   type          RestrictionType
-  status        RestrictionStatus @default(ACTIVE)
+  status        RestrictionStatus  @default(ACTIVE)
   reason        String
-  publicReason  String?           @map("public_reason")
-  evidenceRef   String?           @map("evidence_ref")
-  policyRef     String?           @map("policy_ref")
-  imposedById   String            @map("imposed_by_id") @db.Uuid
-  caseId        String?           @map("case_id") @db.Uuid
-  startsAt      DateTime          @default(now()) @map("starts_at") @db.Timestamptz(6)
-  expiresAt     DateTime?         @map("expires_at") @db.Timestamptz(6)
-  liftedAt      DateTime?         @map("lifted_at") @db.Timestamptz(6)
-  liftedById    String?           @map("lifted_by_id") @db.Uuid
-  liftReason    String?           @map("lift_reason")
-  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  publicReason  String?            @map("public_reason")
+  evidenceRef   String?            @map("evidence_ref")
+  policyRef     String?            @map("policy_ref")
+  imposedById   String             @map("imposed_by_id") @db.Uuid
+  caseId        String?            @map("case_id") @db.Uuid
+  violationId   String?            @map("violation_id") @db.Uuid
+  startsAt      DateTime           @default(now()) @map("starts_at") @db.Timestamptz(6)
+  expiresAt     DateTime?          @map("expires_at") @db.Timestamptz(6)
+  liftedAt      DateTime?          @map("lifted_at") @db.Timestamptz(6)
+  liftedById    String?            @map("lifted_by_id") @db.Uuid
+  liftReason    String?            @map("lift_reason")
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  user          User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user          User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  violation     Violation?         @relation(fields: [violationId], references: [id], onDelete: SetNull)
+  appeals       ModerationAppeal[]
 
   @@index([userId, status])
   @@index([status, expiresAt])
+  @@index([violationId])
   @@map("user_restrictions")
 }
 
 model UserWarning {
-  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  issuedById String    @map("issued_by_id") @db.Uuid
-  caseId     String?   @map("case_id") @db.Uuid
-  message    String
-  policyRef  String?   @map("policy_ref")
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  readAt     DateTime? @map("read_at") @db.Timestamptz(6)
+  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String             @map("user_id") @db.Uuid
+  issuedById  String             @map("issued_by_id") @db.Uuid
+  caseId      String?            @map("case_id") @db.Uuid
+  violationId String?            @map("violation_id") @db.Uuid
+  level       Int                @default(1)
+  message     String
+  policyRef   String?            @map("policy_ref")
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  readAt      DateTime?          @map("read_at") @db.Timestamptz(6)
 
-  user       User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user        User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  violation   Violation?         @relation(fields: [violationId], references: [id], onDelete: SetNull)
+  appeals     ModerationAppeal[]
 
   @@index([userId, createdAt(sort: Desc)])
+  @@index([violationId])
   @@map("user_warnings")
+}
+
+model EnforcementPolicy {
+  id                          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                        String   @unique @default("default")
+  isActive                    Boolean  @default(true) @map("is_active")
+  strikeExpirationDays        Int      @default(90) @map("strike_expiration_days")
+  warningThreshold            Int      @default(1) @map("warning_threshold")
+  featureRestrictionThreshold Int      @default(2) @map("feature_restriction_threshold")
+  suspensionThreshold         Int      @default(3) @map("suspension_threshold")
+  permanentBanThreshold       Int      @default(5) @map("permanent_ban_threshold")
+  defaultRestrictionDays      Int      @default(3) @map("default_restriction_days")
+  defaultSuspensionDays       Int      @default(7) @map("default_suspension_days")
+  defaultRestrictionTypes     Json     @map("default_restriction_types")
+  warningLevels               Json     @map("warning_levels")
+  severityRules               Json     @map("severity_rules")
+  categoryConfigs             Json     @map("category_configs")
+  permanentBanConditions      Json     @map("permanent_ban_conditions")
+  allowAppealResubmission     Boolean  @default(false) @map("allow_appeal_resubmission")
+  updatedById                 String?  @map("updated_by_id") @db.Uuid
+  createdAt                   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("enforcement_policies")
+}
+
+model Violation {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String             @map("user_id") @db.Uuid
+  reportCaseId   String?            @map("report_case_id") @db.Uuid
+  reportId       String?            @map("report_id") @db.Uuid
+  postId         String?            @map("post_id") @db.Uuid
+  reviewerId     String             @map("reviewer_id") @db.Uuid
+  category       String
+  severity       ViolationSeverity  @default(MEDIUM)
+  status         ViolationStatus    @default(CONFIRMED)
+  title          String
+  reason         String
+  internalNotes  String?            @map("internal_notes")
+  policyRef      String?            @map("policy_ref")
+  dedupeKey      String?            @unique @map("dedupe_key")
+  actionTaken    String             @map("action_taken")
+  confirmedAt    DateTime           @default(now()) @map("confirmed_at") @db.Timestamptz(6)
+  reversedAt     DateTime?          @map("reversed_at") @db.Timestamptz(6)
+  reversedById   String?            @map("reversed_by_id") @db.Uuid
+  reversalReason String?            @map("reversal_reason")
+
+  user           User               @relation("UserViolations", fields: [userId], references: [id], onDelete: Restrict)
+  reportCase     ReportCase?        @relation(fields: [reportCaseId], references: [id], onDelete: SetNull)
+  report         Report?            @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  post           Post?              @relation(fields: [postId], references: [id], onDelete: SetNull)
+  strike         UserStrike?
+  warnings       UserWarning[]
+  restrictions   UserRestriction[]
+  appeals        ModerationAppeal[]
+
+  @@index([userId, confirmedAt(sort: Desc)])
+  @@index([status])
+  @@index([category])
+  @@index([reportCaseId])
+  @@map("violations")
+}
+
+model UserStrike {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String             @map("user_id") @db.Uuid
+  violationId    String             @unique @map("violation_id") @db.Uuid
+  issuedById     String             @map("issued_by_id") @db.Uuid
+  category       String
+  severity       ViolationSeverity  @default(MEDIUM)
+  weight         Int                @default(1)
+  status         StrikeStatus       @default(ACTIVE)
+  reason         String
+  issuedAt       DateTime           @default(now()) @map("issued_at") @db.Timestamptz(6)
+  expiresAt      DateTime           @map("expires_at") @db.Timestamptz(6)
+  reversedAt     DateTime?          @map("reversed_at") @db.Timestamptz(6)
+  reversedById   String?            @map("reversed_by_id") @db.Uuid
+  reversalReason String?            @map("reversal_reason")
+
+  user           User               @relation("UserStrikes", fields: [userId], references: [id], onDelete: Restrict)
+  violation      Violation          @relation(fields: [violationId], references: [id], onDelete: Cascade)
+  appeals        ModerationAppeal[]
+
+  @@index([userId, status, expiresAt])
+  @@index([status, expiresAt])
+  @@map("user_strikes")
+}
+
+model ModerationAppeal {
+  id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String           @map("user_id") @db.Uuid
+  targetType          AppealTargetType @map("target_type")
+  violationId         String?          @map("violation_id") @db.Uuid
+  strikeId            String?          @map("strike_id") @db.Uuid
+  warningId           String?          @map("warning_id") @db.Uuid
+  restrictionId       String?          @map("restriction_id") @db.Uuid
+  reason              String
+  details             String?
+  status              AppealStatus     @default(PENDING)
+  reviewedById        String?          @map("reviewed_by_id") @db.Uuid
+  reviewedAt          DateTime?        @map("reviewed_at") @db.Timestamptz(6)
+  decisionReason      String?          @map("decision_reason")
+  internalNotes       String?          @map("internal_notes")
+  resubmissionAllowed Boolean          @default(false) @map("resubmission_allowed")
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user                User             @relation("UserAppeals", fields: [userId], references: [id], onDelete: Cascade)
+  violation           Violation?       @relation(fields: [violationId], references: [id], onDelete: SetNull)
+  strike              UserStrike?      @relation(fields: [strikeId], references: [id], onDelete: SetNull)
+  warning             UserWarning?     @relation(fields: [warningId], references: [id], onDelete: SetNull)
+  restriction         UserRestriction? @relation(fields: [restrictionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+  @@index([violationId])
+  @@index([strikeId])
+  @@index([warningId])
+  @@index([restrictionId])
+  @@map("moderation_appeals")
 }
 
 model ReportCase {
@@ -494,6 +677,7 @@ model ReportCase {
   targetPost      Post?              @relation(fields: [targetPostId], references: [id], onDelete: SetNull)
   reports         Report[]
   actions         ModerationAction[]
+  violations      Violation[]
 
   @@index([status, priorityScore(sort: Desc), lastReportedAt(sort: Desc)])
   @@index([targetKey, status])
@@ -512,6 +696,7 @@ model Report {
 
   case       ReportCase   @relation(fields: [caseId], references: [id], onDelete: Cascade)
   reporter   User         @relation(fields: [reporterId], references: [id], onDelete: Restrict)
+  violations Violation[]
 
   @@unique([caseId, reporterId])
   @@index([reporterId, targetKey, createdAt(sort: Desc)])
