@@ -71,6 +71,19 @@ export class ActivityController {
     return this.activityService.getMyWarningById(me, id);
   }
 
+  @Post('warnings/:id/remove-post')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Delete the warned post and automatically resolve the associated warning',
+  })
+  @ApiResponse({ status: 200, description: 'Post removed and warning resolved' })
+  removeWarnedPost(
+    @CurrentUser('id') me: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.activityService.removeWarnedPost(me, id);
+  }
+
   @Get('account-status')
   @ApiOperation({ summary: 'Get current account standing and warning count' })
   @ApiResponse({ status: 200, description: 'Account status overview' })

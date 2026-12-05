@@ -143,6 +143,13 @@ export class EnforcementAdminController {
     });
   }
 
+  @Get('appeals/:id')
+  @RequirePermissions('REPORTS_VIEW')
+  @ApiOperation({ summary: 'Get detailed appeal dossier including original warning and reported post' })
+  getAppeal(@Param('id', ParseUUIDPipe) id: string) {
+    return this.appealService.getAppeal(id);
+  }
+
   @Post('appeals/:id/review')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions('REPORTS_MODERATE')

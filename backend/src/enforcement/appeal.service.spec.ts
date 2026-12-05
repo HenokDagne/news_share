@@ -50,7 +50,11 @@ describe('AppealService', () => {
         findUnique: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
-      userWarning: { findUnique: jest.fn() },
+      userWarning: {
+        findUnique: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
       userRestriction: {
         findUnique: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -209,5 +213,84 @@ describe('AppealService', () => {
         decisionReason: 'Want to lift permanent ban',
       }),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('approving a warning appeal removes the user warning, reverses violation/strike, and notifies user', async () => {
+    prisma.moderationAppeal.findUnique.mockResolvedValue({
+      id: 'app-warn-1',
+      userId: 'u1',
+      targetType: AppealTargetType.WARNING,
+      warningId: 'warn-1',
+      violationId: 'v1',
+      status: AppealStatus.PENDING,
+      restriction: null,
+      violation: { id: 'v1', actionTaken: 'WARNING' },
+      strike: null,
+      warning: { id: 'warn-1', caseId: 'case-1' },
+    });
+
+    await service.reviewAppeal(adminActor, 'app-warn-1', {
+      decision: 'APPROVED',
+      decisionReason: 'Warning removed after reviewing post context.',
+    });
+
+    expect(tx.userWarning.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [{ id: 'warn-1' }, { violationId: 'v1' }],
+        }),
+        data: expect.objectContaining({
+          status: 'RESOLVED',
+          resolutionReason: 'APPEAL_APPROVED',
+        }),
+      }),
+    );
+    expect(tx.violation.updateMany).toHaveBeenCalled();
+    expect(notifications.createInTx).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        userId: 'u1',
+        type: 'appeal_approved',
+        message: expect.stringContaining('Warning removed after reviewing post context.'),
+      }),
+    );
+  });
+
+  it('rejecting a warning appeal upholds warning and enforces permission on extra account action', async () => {
+    prisma.moderationAppeal.findUnique.mockResolvedValue({
+      id: 'app-warn-2',
+      userId: 'u1',
+      targetType: AppealTargetType.WARNING,
+      warningId: 'warn-2',
+      violationId: 'v2',
+      status: AppealStatus.PENDING,
+      restriction: null,
+      violation: { id: 'v2', postId: 'p-2', actionTaken: 'WARNING' },
+      strike: null,
+      warning: { id: 'warn-2', caseId: 'case-2' },
+    });
+
+    await expect(
+      service.reviewAppeal(moderatorActor, 'app-warn-2', {
+        decision: 'REJECTED',
+        decisionReason: 'Post clearly violated policy.',
+        accountAction: 'SUSPENSION',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    await service.reviewAppeal(adminActor, 'app-warn-2', {
+      decision: 'REJECTED',
+      decisionReason: 'Post violated harassment rules; warning upheld.',
+    });
+
+    expect(tx.userWarning.deleteMany).not.toHaveBeenCalled();
+    expect(notifications.createInTx).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        userId: 'u1',
+        type: 'appeal_rejected',
+        message: expect.stringContaining('warning was upheld'),
+      }),
+    );
   });
 });

@@ -15,8 +15,22 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit() {
-    await this.$connect();
-    this.logger.log('Connected to PostgreSQL via Prisma');
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await this.$connect();
+        this.logger.log('Connected to PostgreSQL via Prisma');
+        return;
+      } catch (err: any) {
+        if (attempt === maxAttempts) {
+          throw err;
+        }
+        this.logger.warn(
+          `Database connection attempt ${attempt}/${maxAttempts} failed (${err?.message || 'unknown error'}); retrying in 1500ms...`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
   }
 
   async onModuleDestroy() {

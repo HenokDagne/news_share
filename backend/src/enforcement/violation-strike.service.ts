@@ -16,6 +16,7 @@ import {
   UserStatus,
   ViolationSeverity,
   ViolationStatus,
+  WarningStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -247,6 +248,7 @@ export class ViolationStrikeService {
           issuedById: actor.id,
           caseId: dto.reportCaseId || null,
           violationId: violation.id,
+          postId: dto.postId || null,
           level: Math.min(priorWarningsCount + 1, 5),
           message: dto.reason.trim(),
           policyRef: dto.policyRef || null,
@@ -858,6 +860,10 @@ export class ViolationStrikeService {
             level: true,
             caseId: true,
             violationId: true,
+            postId: true,
+            status: true,
+            resolvedAt: true,
+            resolutionReason: true,
             createdAt: true,
             readAt: true,
           },
@@ -921,6 +927,9 @@ export class ViolationStrikeService {
         }),
       ]);
 
+    const activeWarnings = warnings.filter(
+      (w: any) => (w.status || WarningStatus.ACTIVE) === WarningStatus.ACTIVE,
+    );
     const activeStrikes = strikes.filter(
       (s) => s.status === StrikeStatus.ACTIVE && s.expiresAt > new Date(),
     );
@@ -932,12 +941,13 @@ export class ViolationStrikeService {
     else if (user?.status === UserStatus.SUSPENDED) standing = 'SUSPENDED';
     else if (user?.status === UserStatus.DEACTIVATED) standing = 'DEACTIVATED';
     else if (activeRestrictions.length > 0 || activeStrikes.length > 0) standing = 'RESTRICTED';
-    else if (warnings.length > 0) standing = 'WARNED';
+    else if (activeWarnings.length > 0) standing = 'WARNED';
 
     return {
       standing,
       accountStatus: user?.status || UserStatus.ACTIVE,
-      warningCount: warnings.length,
+      warningCount: activeWarnings.length,
+      totalWarningsCount: warnings.length,
       activeStrikesCount: activeStrikes.length,
       activeStrikeWeight,
       totalStrikesCount: strikes.length,

@@ -793,6 +793,7 @@ export class ReportCasesService {
                 userId: kase.targetUserId,
                 issuedById: actor.id,
                 caseId: id,
+                postId: kase.targetPostId || null,
                 message: warningMessage,
                 policyRef: dto.policyRef,
               },

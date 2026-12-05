@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { RestrictionType } from '@prisma/client';
+import { ActivityType, RestrictionType, WarningStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { RestrictionService } from '../enforcement/restriction.service';
@@ -362,13 +362,71 @@ export class PostsService {
       throw new ForbiddenException('You do not own this post');
     }
 
-    // Preserve admin warning notifications when a user removes their warned post
-    await this.prisma.notification.updateMany({
-      where: { postId: id, type: 'admin_warning' },
-      data: { postId: null },
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      // Find any ACTIVE warnings specifically linked to this post so they resolve automatically
+      const linkedCases =
+        typeof tx.reportCase?.findMany === 'function'
+          ? await tx.reportCase.findMany({
+              where: { targetPostId: id },
+              select: { id: true },
+            })
+          : [];
+      const linkedCaseIds = linkedCases.map((c) => c.id);
+
+      const linkedWarnings =
+        typeof tx.userWarning?.findMany === 'function'
+          ? await tx.userWarning.findMany({
+              where: {
+                userId,
+                status: WarningStatus.ACTIVE,
+                OR: [
+                  { postId: id },
+                  { violation: { postId: id } },
+                  ...(linkedCaseIds.length > 0 ? [{ caseId: { in: linkedCaseIds } }] : []),
+                ],
+              },
+              select: { id: true },
+            })
+          : [];
+
+      if (linkedWarnings.length > 0 && typeof tx.userWarning?.updateMany === 'function') {
+        const warningIds = linkedWarnings.map((w) => w.id);
+        await tx.userWarning.updateMany({
+          where: { id: { in: warningIds }, status: WarningStatus.ACTIVE },
+          data: {
+            status: WarningStatus.RESOLVED,
+            resolvedAt: now,
+            resolutionReason: 'USER_REMOVED_POST',
+            postId: id,
+          },
+        });
+
+        if (typeof tx.userActivity?.create === 'function') {
+          await tx.userActivity.create({
+            data: {
+              userId,
+              type: ActivityType.POST_REMOVED,
+              refType: 'warning',
+              refId: warningIds[0],
+              title: 'Warned post removed and warning resolved',
+              body: 'You removed the reported post, automatically resolving the associated warning.',
+              metadata: { postId: id, resolvedWarningIds: warningIds },
+            },
+          });
+        }
+      }
+
+      // Preserve admin warning notifications when a user removes their warned post and mark them read
+      await tx.notification.updateMany({
+        where: { postId: id, type: 'admin_warning' },
+        data: { postId: null, isRead: true },
+      });
+
+      await tx.post.delete({ where: { id } });
     });
 
-    await this.prisma.post.delete({ where: { id } });
     await this.storage.safeDelete(post.imagePublicId);
   }
 

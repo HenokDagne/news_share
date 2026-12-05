@@ -228,4 +228,30 @@ export class ReviewAppealDto {
   @IsBoolean()
   @IsOptional()
   resubmissionAllowed?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['NONE', 'REMOVE_POST', 'FEATURE_RESTRICTION', 'SUSPENSION', 'PERMANENT_BAN'],
+    default: 'NONE',
+  })
+  @IsEnum(['NONE', 'REMOVE_POST', 'FEATURE_RESTRICTION', 'SUSPENSION', 'PERMANENT_BAN'])
+  @IsOptional()
+  accountAction?: 'NONE' | 'REMOVE_POST' | 'FEATURE_RESTRICTION' | 'SUSPENSION' | 'PERMANENT_BAN';
+
+  @ApiPropertyOptional({ default: false })
+  @IsBoolean()
+  @IsOptional()
+  removePost?: boolean;
+
+  @ApiPropertyOptional({ enum: RestrictionType, isArray: true })
+  @IsArray()
+  @IsEnum(RestrictionType, { each: true })
+  @IsOptional()
+  restrictionTypes?: RestrictionType[];
+
+  @ApiPropertyOptional({ example: 7 })
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  @IsOptional()
+  durationDays?: number;
 }

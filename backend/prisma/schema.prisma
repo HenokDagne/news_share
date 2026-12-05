@@ -514,24 +514,35 @@ model UserRestriction {
   @@map("user_restrictions")
 }
 
+enum WarningStatus {
+  ACTIVE
+  RESOLVED
+}
+
 model UserWarning {
-  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String             @map("user_id") @db.Uuid
-  issuedById  String             @map("issued_by_id") @db.Uuid
-  caseId      String?            @map("case_id") @db.Uuid
-  violationId String?            @map("violation_id") @db.Uuid
-  level       Int                @default(1)
-  message     String
-  policyRef   String?            @map("policy_ref")
-  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  readAt      DateTime?          @map("read_at") @db.Timestamptz(6)
+  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String             @map("user_id") @db.Uuid
+  issuedById       String             @map("issued_by_id") @db.Uuid
+  caseId           String?            @map("case_id") @db.Uuid
+  violationId      String?            @map("violation_id") @db.Uuid
+  postId           String?            @map("post_id") @db.Uuid
+  level            Int                @default(1)
+  message          String
+  policyRef        String?            @map("policy_ref")
+  status           WarningStatus      @default(ACTIVE)
+  resolvedAt       DateTime?          @map("resolved_at") @db.Timestamptz(6)
+  resolutionReason String?            @map("resolution_reason")
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  readAt           DateTime?          @map("read_at") @db.Timestamptz(6)
 
   user        User               @relation(fields: [userId], references: [id], onDelete: Restrict)
   violation   Violation?         @relation(fields: [violationId], references: [id], onDelete: SetNull)
   appeals     ModerationAppeal[]
 
   @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, status, createdAt(sort: Desc)])
   @@index([violationId])
+  @@index([postId])
   @@map("user_warnings")
 }
 

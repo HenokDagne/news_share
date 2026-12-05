@@ -995,6 +995,11 @@ class ApiClient {
     return res is Map<String, dynamic> ? res : {};
   }
 
+  Future<Map<String, dynamic>> removeWarnedPost(String warningId) async {
+    final res = await _sendRequest('POST', '/me/warnings/$warningId/remove-post');
+    return res is Map<String, dynamic> ? res : {};
+  }
+
   Future<List<Map<String, dynamic>>> getMyViolations() async {
     final res = await _sendRequest('GET', '/me/violations');
     if (res is List) {

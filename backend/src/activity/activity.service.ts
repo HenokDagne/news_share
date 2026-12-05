@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { ActivityType, CaseStatus, Prisma } from '@prisma/client';
+import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ActivityType, CaseStatus, Prisma, WarningStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ViolationStrikeService } from '../enforcement/violation-strike.service';
+import { StorageService } from '../storage/storage.service';
 
 const STATUS_DISPLAY_MAP: Record<CaseStatus, string> = {
   PENDING: 'Received',
@@ -16,6 +17,7 @@ export class ActivityService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly violationStrikes: ViolationStrikeService,
+    @Optional() private readonly storage?: StorageService,
   ) {}
 
   async getActivity(
@@ -105,13 +107,17 @@ export class ActivityService {
   private formatWarningDetail(
     w: any,
     caseMap: Map<string, any>,
+    appealMap: Map<string, any>,
+    globalAllowResubmit: boolean,
   ) {
     const v = w.violation || null;
     const resolvedCaseId = w.caseId || v?.reportCaseId || null;
     const rc = resolvedCaseId ? caseMap.get(resolvedCaseId) : null;
     const livePost = v?.post || rc?.targetPost || null;
     const snapshot = (rc?.snapshot as Record<string, any> | null) || null;
-    const postId = livePost?.id || v?.postId || rc?.targetPostId || null;
+    const postId = livePost?.id || w.postId || v?.postId || rc?.targetPostId || null;
+    const warningStatus = w.status || WarningStatus.ACTIVE;
+    const isResolved = warningStatus === WarningStatus.RESOLVED;
 
     const postPreview = livePost
       ? {
@@ -141,11 +147,25 @@ export class ActivityService {
         ? 'DELETED'
         : null;
 
+    const existingAppeal =
+      appealMap.get(`W:${w.id}`) ||
+      (w.violationId ? appealMap.get(`V:${w.violationId}`) : null) ||
+      null;
+
+    const canAppeal =
+      !isResolved &&
+      (!existingAppeal ||
+        (existingAppeal.status === 'REJECTED' &&
+          (existingAppeal.resubmissionAllowed === true || globalAllowResubmit)));
+
     return {
       id: w.id,
       message: w.message,
       policyRef: w.policyRef,
       level: w.level,
+      status: warningStatus,
+      resolvedAt: w.resolvedAt || null,
+      resolutionReason: w.resolutionReason || null,
       createdAt: w.createdAt,
       readAt: w.readAt,
       violationId: w.violationId || null,
@@ -157,8 +177,22 @@ export class ActivityService {
       reviewDate: v?.confirmedAt || rc?.closedAt || w.createdAt,
       postId,
       postStatus,
-      postCanDelete: Boolean(livePost && livePost.status === 'ACTIVE'),
+      postCanDelete: Boolean(!isResolved && livePost && livePost.status === 'ACTIVE'),
       post: postPreview,
+      appeal: existingAppeal
+        ? {
+            id: existingAppeal.id,
+            targetType: existingAppeal.targetType,
+            status: existingAppeal.status,
+            reason: existingAppeal.reason,
+            details: existingAppeal.details,
+            decisionReason: existingAppeal.decisionReason,
+            resubmissionAllowed: existingAppeal.resubmissionAllowed,
+            reviewedAt: existingAppeal.reviewedAt,
+            createdAt: existingAppeal.createdAt,
+          }
+        : null,
+      canAppeal,
     };
   }
 
@@ -201,36 +235,74 @@ export class ActivityService {
           .filter((id): id is string => Boolean(id)),
       ),
     );
+    const warningIds = warnings.map((w) => w.id);
+    const violationIds = warnings
+      .map((w) => w.violationId)
+      .filter((id): id is string => Boolean(id));
 
-    const caseMap = new Map<string, any>();
-    if (caseIds.length > 0) {
-      const cases = await this.prisma.reportCase.findMany({
-        where: { id: { in: caseIds } },
-        select: {
-          id: true,
-          targetPostId: true,
-          topReason: true,
-          closedAt: true,
-          snapshot: true,
-          targetPost: {
+    const [cases, appeals, activePolicy] = await Promise.all([
+      caseIds.length > 0
+        ? this.prisma.reportCase.findMany({
+            where: { id: { in: caseIds } },
             select: {
               id: true,
-              title: true,
-              content: true,
-              imageUrl: true,
-              imageResourceType: true,
-              status: true,
-              createdAt: true,
+              targetPostId: true,
+              topReason: true,
+              closedAt: true,
+              snapshot: true,
+              targetPost: {
+                select: {
+                  id: true,
+                  title: true,
+                  content: true,
+                  imageUrl: true,
+                  imageResourceType: true,
+                  status: true,
+                  createdAt: true,
+                },
+              },
             },
-          },
-        },
-      });
-      for (const c of cases) {
-        caseMap.set(c.id, c);
+          })
+        : Promise.resolve([]),
+      warningIds.length > 0 || violationIds.length > 0
+        ? this.prisma.moderationAppeal.findMany({
+            where: {
+              userId,
+              OR: [
+                ...(warningIds.length > 0 ? [{ warningId: { in: warningIds } }] : []),
+                ...(violationIds.length > 0 ? [{ violationId: { in: violationIds } }] : []),
+              ],
+            },
+            orderBy: { createdAt: 'desc' },
+          })
+        : Promise.resolve([]),
+      this.prisma.enforcementPolicy.findFirst({
+        where: { isActive: true },
+        orderBy: { updatedAt: 'desc' },
+        select: { allowAppealResubmission: true },
+      }),
+    ]);
+
+    const caseMap = new Map<string, any>();
+    for (const c of cases) {
+      caseMap.set(c.id, c);
+    }
+
+    const appealMap = new Map<string, any>();
+    for (const a of appeals) {
+      if (a.warningId && !appealMap.has(`W:${a.warningId}`)) {
+        appealMap.set(`W:${a.warningId}`, a);
+      }
+      if (a.violationId && !appealMap.has(`V:${a.violationId}`)) {
+        appealMap.set(`V:${a.violationId}`, a);
       }
     }
 
-    return warnings.map((w) => this.formatWarningDetail(w, caseMap));
+    const globalAllowResubmit = Boolean(activePolicy?.allowAppealResubmission);
+
+    return warnings.map((w) =>
+      this.formatWarningDetail(w, caseMap, appealMap, globalAllowResubmit),
+    );
   }
 
   async getMyWarningById(userId: string, warningId: string) {
@@ -248,6 +320,106 @@ export class ActivityService {
         .catch(() => {});
     }
     return match;
+  }
+
+  async removeWarnedPost(userId: string, warningId: string) {
+    const warning = await this.prisma.userWarning.findFirst({
+      where: { id: warningId, userId },
+      include: {
+        violation: {
+          select: { id: true, postId: true, reportCaseId: true },
+        },
+      },
+    });
+
+    if (!warning) {
+      throw new NotFoundException('Warning not found');
+    }
+
+    const resolvedCaseId = warning.caseId || warning.violation?.reportCaseId || null;
+    let linkedPostId: string | null = warning.postId || warning.violation?.postId || null;
+    if (!linkedPostId && resolvedCaseId) {
+      const rc = await this.prisma.reportCase.findUnique({
+        where: { id: resolvedCaseId },
+        select: { targetPostId: true },
+      });
+      linkedPostId = rc?.targetPostId || null;
+    }
+
+    const now = new Date();
+    let deletedImagePublicId: string | null = null;
+    let postRemoved = false;
+
+    await this.prisma.$transaction(async (tx) => {
+      if (linkedPostId) {
+        const post = await tx.post.findUnique({
+          where: { id: linkedPostId },
+          select: { id: true, userId: true, imagePublicId: true },
+        });
+        if (post) {
+          if (post.userId !== userId) {
+            throw new ForbiddenException('You do not own this post');
+          }
+          deletedImagePublicId = post.imagePublicId || null;
+
+          await tx.notification.updateMany({
+            where: { userId, postId: linkedPostId, type: 'admin_warning' },
+            data: { postId: null, isRead: true },
+          });
+
+          await tx.post.delete({ where: { id: linkedPostId } });
+          postRemoved = true;
+        } else {
+          await tx.notification.updateMany({
+            where: { userId, postId: linkedPostId, type: 'admin_warning' },
+            data: { postId: null, isRead: true },
+          });
+        }
+      }
+
+      if (warning.status === WarningStatus.ACTIVE) {
+        await tx.userWarning.updateMany({
+          where: { id: warning.id, userId, status: WarningStatus.ACTIVE },
+          data: {
+            status: WarningStatus.RESOLVED,
+            resolvedAt: now,
+            resolutionReason: 'USER_REMOVED_POST',
+            ...(linkedPostId ? { postId: linkedPostId } : {}),
+          },
+        });
+
+        await tx.userActivity.create({
+          data: {
+            userId,
+            type: ActivityType.POST_REMOVED,
+            refType: 'warning',
+            refId: warning.id,
+            title: 'Warned post removed and warning resolved',
+            body: 'You removed the violating post, automatically resolving the associated warning.',
+            metadata: {
+              warningId: warning.id,
+              postId: linkedPostId,
+              postRemoved,
+            },
+          },
+        });
+      }
+    });
+
+    if (deletedImagePublicId && this.storage) {
+      await this.storage.safeDelete(deletedImagePublicId);
+    }
+
+    const [updatedWarning, accountStatus] = await Promise.all([
+      this.getMyWarningById(userId, warningId),
+      this.getAccountStatus(userId),
+    ]);
+
+    return {
+      postRemoved,
+      warning: updatedWarning,
+      accountStatus,
+    };
   }
 
   async getAccountStatus(userId: string) {

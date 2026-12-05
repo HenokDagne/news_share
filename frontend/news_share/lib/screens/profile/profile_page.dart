@@ -119,9 +119,14 @@ class _ProfilePageState extends State<ProfilePage> {
         final users = results[1];
         final saved = results[2];
         final warnings = results[3];
-        final resolvedWarnings = warnings.isNotEmpty
-            ? warnings
-            : (me.latestWarning != null ? [me.latestWarning!] : <Map<String, dynamic>>[]);
+        final activeWarnings = warnings
+            .where((w) => (w['status']?.toString().toUpperCase() ?? 'ACTIVE') == 'ACTIVE')
+            .toList();
+        final resolvedWarnings = activeWarnings.isNotEmpty
+            ? activeWarnings
+            : (me.latestWarning != null && me.warningCount > 0
+                ? [me.latestWarning!]
+                : <Map<String, dynamic>>[]);
 
         if (mounted) {
           setState(() {
@@ -130,7 +135,7 @@ class _ProfilePageState extends State<ProfilePage> {
             _savedPosts = saved;
             _suggestedUsers = users.where((u) => u['id'] != myId).toList();
             _warnings = resolvedWarnings;
-            _warningCount = warnings.isNotEmpty ? warnings.length : me.warningCount;
+            _warningCount = activeWarnings.isNotEmpty ? activeWarnings.length : me.warningCount;
             _activeStrikesCount = me.activeStrikesCount;
             _standing = me.standing;
             _postsCount = me.postsCount > 0 ? me.postsCount : posts.length;

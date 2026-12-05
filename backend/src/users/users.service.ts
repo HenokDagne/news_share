@@ -52,7 +52,7 @@ export class UsersService {
       this.prisma.follow.count({ where: { followingId: userId } }),
       this.prisma.follow.count({ where: { followerId: userId } }),
       this.prisma.post.count({ where: { userId, status: 'ACTIVE' } }),
-      this.prisma.userWarning.count({ where: { userId } }),
+      this.prisma.userWarning.count({ where: { userId, status: 'ACTIVE' } }),
       this.prisma.userStrike.count({
         where: { userId, status: 'ACTIVE', expiresAt: { gt: new Date() } },
       }),
@@ -64,7 +64,7 @@ export class UsersService {
         },
       }),
       this.prisma.userWarning.findFirst({
-        where: { userId },
+        where: { userId, status: 'ACTIVE' },
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,
@@ -72,6 +72,8 @@ export class UsersService {
           policyRef: true,
           violationId: true,
           caseId: true,
+          postId: true,
+          status: true,
           createdAt: true,
         },
       }),
