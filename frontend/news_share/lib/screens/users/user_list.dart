@@ -10,6 +10,7 @@
 
 import 'package:flutter/material.dart';
 import '../../services/api_client.dart';
+import '../../widgets/skeleton_loading.dart';
 import '../home/bottom_nav.dart';
 import '../home/home_page.dart';
 import '../home/top_app_bar.dart';
@@ -332,6 +333,9 @@ class _UserListPageState extends State<UserListPage> {
 
   // ================= STORIES TRAY (User profiles with gradient story rings) =================
   Widget _buildStoriesTray() {
+    if (_isLoadingFeed && _users.isEmpty) {
+      return const StoriesTraySkeleton();
+    }
     final currentUser = ApiClient.instance.currentUser;
     final myAvatarUrl = _resolveMediaUrl(currentUser?.avatarUrl);
 
@@ -505,14 +509,7 @@ class _UserListPageState extends State<UserListPage> {
   // ================= 3-COLUMN EXPLORE MEDIA GRID =================
   Widget _buildExploreGrid() {
     if (_isLoadingFeed && _posts.isEmpty) {
-      return const SliverFillRemaining(
-        child: Center(
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: Color(0xFF0095F6),
-          ),
-        ),
-      );
+      return const ExploreGridSkeleton();
     }
 
     if (_posts.isEmpty) {
@@ -667,12 +664,7 @@ class _UserListPageState extends State<UserListPage> {
   // ================= SEARCH RESULTS VIEW =================
   Widget _buildSearchResults() {
     if (_isSearching) {
-      return const Center(
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          color: Color(0xFF0095F6),
-        ),
-      );
+      return const UserListSkeleton();
     }
 
     if (_searchedUsers.isEmpty) {

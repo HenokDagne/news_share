@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/api_client.dart';
+import '../../widgets/skeleton_loading.dart';
 
 class ActivityPage extends StatefulWidget {
   final int initialTabIndex;
@@ -119,7 +120,9 @@ class _ActivityPageState extends State<ActivityPage> with SingleTickerProviderSt
         ],
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? NotificationListSkeleton(
+              isLight: Theme.of(context).brightness != Brightness.dark,
+            )
           : TabBarView(
               controller: _tabController,
               children: [

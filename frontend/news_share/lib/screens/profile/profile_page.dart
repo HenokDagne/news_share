@@ -18,6 +18,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../services/camera/camera_service.dart';
 import '../../services/camera/camera_service_locator.dart';
 import '../../services/api_client.dart';
+import '../../widgets/skeleton_loading.dart';
 import '../home/bottom_nav.dart';
 import '../home/home_page.dart';
 import '../post/post_page.dart';
@@ -36,8 +37,17 @@ import '../messages/chat_screen.dart';
 
 class ProfilePage extends StatefulWidget {
   final String? userId;
+  final String? externalAuthorName;
+  final String? externalSourceName;
+  final String? externalAvatarUrl;
 
-  const ProfilePage({super.key, this.userId});
+  const ProfilePage({
+    super.key,
+    this.userId,
+    this.externalAuthorName,
+    this.externalSourceName,
+    this.externalAvatarUrl,
+  });
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -67,7 +77,13 @@ class _ProfilePageState extends State<ProfilePage> {
   int _followingCount = 0;
   int _postsCount = 0;
 
+  bool get _isExternalAuthor =>
+      widget.userId == null &&
+      ((widget.externalAuthorName?.trim().isNotEmpty ?? false) ||
+          (widget.externalSourceName?.trim().isNotEmpty ?? false));
+
   bool get _isOwnProfile {
+    if (_isExternalAuthor) return false;
     final myId = ApiClient.instance.currentUserId;
     return widget.userId == null || (myId != null && myId == widget.userId);
   }
@@ -93,6 +109,10 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _loadAllProfileData() async {
+    if (_isExternalAuthor) {
+      setState(() => _isLoading = false);
+      return;
+    }
     setState(() => _isLoading = true);
     try {
       if (_isOwnProfile) {
@@ -1224,13 +1244,100 @@ class _ProfilePageState extends State<ProfilePage> {
     });
   }
 
+  Widget _buildExternalAuthorProfile() {
+    final author = widget.externalAuthorName?.trim() ?? '';
+    final source = widget.externalSourceName?.trim() ?? '';
+    final displayName = author.isNotEmpty
+        ? author
+        : (source.isNotEmpty ? source : 'Author');
+    final avatarUrl = widget.externalAvatarUrl?.trim();
+    final initial = displayName.isNotEmpty ? displayName[0].toUpperCase() : 'A';
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+      ),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 96,
+                height: 96,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    colors: [Color(0xFFFE2C55), Color(0xFF00F2FE)],
+                  ),
+                ),
+                padding: const EdgeInsets.all(3),
+                child: Container(
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF1E293B),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: (avatarUrl != null && avatarUrl.startsWith('http'))
+                      ? Image.network(
+                          avatarUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Center(
+                            child: Text(
+                              initial,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 36,
+                              ),
+                            ),
+                          ),
+                        )
+                      : Center(
+                          child: Text(
+                            initial,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 36,
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                displayName,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_isExternalAuthor) {
+      return _buildExternalAuthorProfile();
+    }
+
     if (_isLoading) {
-      return const Scaffold(
-        backgroundColor: Colors.black,
-        body: Center(
-          child: CircularProgressIndicator(color: Colors.white70),
+      return ProfilePageSkeleton(
+        bottomNavigationBar: BottomNavBar(
+          currentIndex: _currentIndex,
+          onChanged: _onNavTap,
+          isDark: true,
         ),
       );
     }

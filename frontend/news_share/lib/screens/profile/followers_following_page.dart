@@ -10,6 +10,7 @@
 
 import 'package:flutter/material.dart';
 import '../../services/api_client.dart';
+import '../../widgets/skeleton_loading.dart';
 import '../users/user_list.dart';
 import 'profile_page.dart';
 
@@ -356,12 +357,7 @@ class _FollowersFollowingPageState extends State<FollowersFollowingPage>
     required Future<void> Function() onRefresh,
   }) {
     if (isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          color: Color(0xFF0095F6),
-        ),
-      );
+      return const UserListSkeleton();
     }
 
     if (users.isEmpty) {

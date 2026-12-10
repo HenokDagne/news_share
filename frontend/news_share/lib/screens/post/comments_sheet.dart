@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/api_client.dart';
+import '../../widgets/skeleton_loading.dart';
 
 class CommentsSheet extends StatefulWidget {
   final String postId;
@@ -221,9 +222,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
             // Comments List
             Expanded(
               child: _isLoading
-                  ? const Center(
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const CommentsListSkeleton()
                   : _comments.isEmpty
                       ? Center(
                           child: Column(

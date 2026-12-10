@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../models/news_item.dart';
 import '../../services/api_client.dart';
+import '../../widgets/skeleton_loading.dart';
 import '../home/news_card.dart';
 import 'comments_sheet.dart';
 
@@ -99,9 +100,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
         ),
       ),
       body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: Color(0xFF3797EF)),
-            )
+          ? const HomeFeedSkeleton()
           : _item != null
               ? NewsCard(
                   item: _item,

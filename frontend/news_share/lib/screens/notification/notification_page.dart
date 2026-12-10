@@ -2,6 +2,7 @@
    immediate read/unread state updates, and type-driven navigation to warnings,
    account status, reports, posts, comments/mentions, profiles, and direct chats. */
 import 'package:flutter/material.dart';
+import '../../widgets/skeleton_loading.dart';
 
 import '../home/top_app_bar.dart';
 import '../home/bottom_nav.dart';
@@ -437,9 +438,7 @@ class _NotificationPageState extends State<NotificationPage> {
                 ),
               )
             : _isLoading
-                ? const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF3797EF)),
-                  )
+                ? const NotificationListSkeleton()
                 : _error != null && _items.isEmpty
                     ? Center(
                         child: Column(

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import '../../services/news_service.dart';
+import '../../widgets/skeleton_loading.dart';
 import '../../models/news_item.dart';
 import 'top_app_bar.dart';
 import 'news_card.dart';
@@ -138,9 +139,7 @@ class _HomePageState extends State<HomePage> {
             future: newsFuture,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(
-                  child: CircularProgressIndicator(color: Color(0xFF00F2FE)),
-                );
+                return const HomeFeedSkeleton();
               }
               if (snapshot.hasError) {
                 return Center(

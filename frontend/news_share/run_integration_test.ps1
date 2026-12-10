@@ -4,8 +4,8 @@ Write-Host "==========================================================" -Foregro
 Write-Host " STARTING NESTJS BACKEND FOR FLUTTER INTEGRATION TESTING " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
-$backendDir = "c:\Users\hp\workspace\Personal\news_share\backend"
-$frontendDir = "c:\Users\hp\workspace\Personal\news_share\frontend\news_share"
+$backendDir = "D:\workspace\Personal\news_share\backend"
+$frontendDir = "D:\workspace\Personal\news_share\frontend\news_share"
 
 # Start NestJS backend process
 $backendProc = Start-Process node -ArgumentList "dist/main.js" -WorkingDirectory $backendDir -PassThru -WindowStyle Hidden
@@ -16,7 +16,7 @@ $ready = $false
 for ($i = 0; $i -lt 15; $i++) {
     Start-Sleep -Seconds 1
     try {
-        $res = Invoke-RestMethod -Uri "http://127.0.0.1:3000/docs-json" -Method Get -TimeoutSec 2
+        $res = Invoke-RestMethod -Uri "http://127.0.0.1:3100/docs-json" -Method Get -TimeoutSec 2
         if ($res -and $res.info -and $res.info.title) {
             Write-Host "Backend is READY! API: $($res.info.title) v$($res.info.version)" -ForegroundColor Green
             $ready = $true
@@ -26,7 +26,7 @@ for ($i = 0; $i -lt 15; $i++) {
 }
 
 if (-not $ready) {
-    Write-Host "Error: Backend failed to start or respond on port 3000 within 15 seconds." -ForegroundColor Red
+    Write-Host "Error: Backend failed to start or respond on port 3100 within 15 seconds." -ForegroundColor Red
     Stop-Process -Id $backendProc.Id -Force -ErrorAction SilentlyContinue
     exit 1
 }

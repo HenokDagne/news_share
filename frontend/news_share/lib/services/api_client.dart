@@ -112,7 +112,7 @@ class ApiClient {
       return url.endsWith('/') ? url.substring(0, url.length - 1) : url;
     }
     // Default fallback
-    return 'http://localhost:3000/api/v1';
+    return 'http://localhost:3100/api/v1';
   }
 
   bool get isAuthenticated => _accessToken != null && _currentUser != null;

@@ -98,6 +98,8 @@ class _NewsCardState extends State<NewsCard> with SingleTickerProviderStateMixin
     return field.toString();
   }
 
+  bool get _isThirdPartyNews => (widget.item?.id ?? '').isEmpty;
+
   bool get _isOwnPost {
     final myId = ApiClient.instance.currentUserId;
     final postUserId = widget.item?.userId;
@@ -141,6 +143,7 @@ class _NewsCardState extends State<NewsCard> with SingleTickerProviderStateMixin
   }
 
   void _handleDoubleTap() {
+    if (_isThirdPartyNews) return;
     if (!_isLiked) {
       _handleLikeToggle();
     }
@@ -237,13 +240,32 @@ class _NewsCardState extends State<NewsCard> with SingleTickerProviderStateMixin
   }
 
   void _openProfile() {
-    final authorId = widget.item?.userId;
-    if (authorId == null || authorId.isEmpty) return;
+    final item = widget.item;
+    if (item == null) return;
 
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => ProfilePage(userId: authorId)),
-    );
+    final authorId = item.userId;
+    if (authorId != null && authorId.isNotEmpty) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ProfilePage(userId: authorId)),
+      );
+      return;
+    }
+
+    final authorName = item.authorUsername?.trim();
+    final sourceName = item.source.trim();
+    if ((authorName != null && authorName.isNotEmpty) || sourceName.isNotEmpty) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ProfilePage(
+            externalAuthorName: authorName,
+            externalSourceName: sourceName,
+            externalAvatarUrl: item.authorAvatarUrl,
+          ),
+        ),
+      );
+    }
   }
 
   void _openShareSheet() {
@@ -407,32 +429,34 @@ class _NewsCardState extends State<NewsCard> with SingleTickerProviderStateMixin
                   _buildPublisherAvatar(item),
                   const SizedBox(height: 18),
 
-                  // Like button with real count
-                  _buildRailButton(
-                    icon: _isLiked ? Icons.favorite : Icons.favorite_border,
-                    iconColor: _isLiked ? const Color(0xFFFE2C55) : Colors.white,
-                    label: '$_likeCount',
-                    onTap: _handleLikeToggle,
-                  ),
-                  const SizedBox(height: 16),
+                  if (!_isThirdPartyNews) ...[
+                    // Like button with real count
+                    _buildRailButton(
+                      icon: _isLiked ? Icons.favorite : Icons.favorite_border,
+                      iconColor: _isLiked ? const Color(0xFFFE2C55) : Colors.white,
+                      label: '$_likeCount',
+                      onTap: _handleLikeToggle,
+                    ),
+                    const SizedBox(height: 16),
 
-                  // Comment button with real count
-                  _buildRailButton(
-                    icon: Icons.chat_bubble_rounded,
-                    iconColor: Colors.white,
-                    label: '$_commentsCount',
-                    onTap: _openComments,
-                  ),
-                  const SizedBox(height: 16),
+                    // Comment button with real count
+                    _buildRailButton(
+                      icon: Icons.chat_bubble_rounded,
+                      iconColor: Colors.white,
+                      label: '$_commentsCount',
+                      onTap: _openComments,
+                    ),
+                    const SizedBox(height: 16),
 
-                  // Save / Bookmark button
-                  _buildRailButton(
-                    icon: _isSaved ? Icons.bookmark : Icons.bookmark_border,
-                    iconColor: _isSaved ? const Color(0xFF00F2FE) : Colors.white,
-                    label: _savesCount > 0 ? '$_savesCount' : (_isSaved ? 'Saved' : 'Save'),
-                    onTap: _handleSaveToggle,
-                  ),
-                  const SizedBox(height: 16),
+                    // Save / Bookmark button
+                    _buildRailButton(
+                      icon: _isSaved ? Icons.bookmark : Icons.bookmark_border,
+                      iconColor: _isSaved ? const Color(0xFF00F2FE) : Colors.white,
+                      label: _savesCount > 0 ? '$_savesCount' : (_isSaved ? 'Saved' : 'Save'),
+                      onTap: _handleSaveToggle,
+                    ),
+                    const SizedBox(height: 16),
+                  ],
 
                   // Share button with count
                   _buildRailButton(

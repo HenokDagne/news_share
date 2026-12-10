@@ -18,12 +18,12 @@ echo [2/3] Checking ADB Reverse Port Forwarding...
 echo ===================================================
 where adb >nul 2>&1
 if %ERRORLEVEL% equ 0 (
-    adb reverse tcp:3000 tcp:3000 2>nul
-    echo ADB reverse port 3000 configured.
+    adb reverse tcp:3100 tcp:3100 2>nul
+    echo ADB reverse port 3100 configured.
 ) else (
     if exist "%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" (
-        "%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" reverse tcp:3000 tcp:3000 2>nul
-        echo ADB reverse port 3000 configured via Android SDK.
+        "%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" reverse tcp:3100 tcp:3100 2>nul
+        echo ADB reverse port 3100 configured via Android SDK.
     ) else (
         echo ADB not found or no device connected.
     )
@@ -31,7 +31,7 @@ if %ERRORLEVEL% equ 0 (
 
 echo.
 echo ===================================================
-echo [3/3] Starting NestJS Backend Server on port 3000...
+echo [3/3] Starting NestJS Backend Server on port 3100...
 echo ===================================================
 cd /d "%~dp0..\backend"
 npm run start:dev

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../services/api_client.dart';
+import '../../widgets/skeleton_loading.dart';
 import 'chat_screen.dart';
 import '../profile/profile_page.dart';
 
@@ -175,7 +176,7 @@ class _ConversationsListScreenState extends State<ConversationsListScreen> {
           // Messages List
           Expanded(
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: Color(0xFF4F46E5)))
+                ? const ConversationsListSkeleton()
                 : filtered.isEmpty
                     ? _buildEmptyState()
                     : RefreshIndicator(
@@ -470,7 +471,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
           const SizedBox(height: 12),
           Expanded(
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: Color(0xFF4F46E5)))
+                ? const ConversationsListSkeleton()
                 : _users.isEmpty
                     ? const Center(
                         child: Text(

@@ -6,12 +6,12 @@ services:
       target: dev
     container_name: news_share_backend_dev
     ports:
-      - "3000:3000"
+      - "3100:3100"
     env_file:
       - .env
     environment:
       NODE_ENV: development
-      PORT: 3000
+      PORT: 3100
     develop:
       watch:
         # Sync source code edits directly into the container for NestJS watch hot-reload

@@ -10,6 +10,7 @@
 */
 
 import 'dart:io';
+import '../../widgets/skeleton_loading.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -534,17 +535,10 @@ class _PostPageState extends State<PostPage> {
                   ),
               ],
             )
-          : Center(
-              child: _isLoading
-                  ? const SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white54,
-                      ),
-                    )
-                  : Column(
+          : _isLoading
+              ? const GalleryPreviewSkeleton()
+              : Center(
+                  child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: const [
                         Icon(Icons.photo_outlined, color: Colors.white38, size: 40),
@@ -656,6 +650,10 @@ class _PostPageState extends State<PostPage> {
 
   /// 4-column Gallery Grid displaying real images from the machine
   Widget _buildGalleryGrid() {
+    if (_isLoading && _galleryMedia.isEmpty) {
+      return const GalleryGridSkeleton();
+    }
+
     // If no media on device yet and not loading, show a friendly prompt
     if (_galleryMedia.isEmpty && !_isLoading) {
       return Center(
