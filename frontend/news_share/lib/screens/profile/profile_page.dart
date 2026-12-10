@@ -30,6 +30,7 @@ import 'followers_following_page.dart';
 import '../privacy/privacy_and_safety_screen.dart';
 import '../activity/activity_page.dart';
 import '../settings/settings_page.dart';
+import '../settings/theme_appearance_page.dart';
 import '../users/user_list.dart';
 import '../auth/login.dart';
 import '../messages/conversations_list_screen.dart';
@@ -863,7 +864,11 @@ class _ProfilePageState extends State<ProfilePage> {
                         Navigator.pop(context);
                         Navigator.push(
                           context,
-                          MaterialPageRoute(builder: (_) => const PrivacyAndSafetyScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => const PrivacyAndSafetyScreen(
+                              mode: PrivacySectionMode.privacy,
+                            ),
+                          ),
                         );
                       },
                     ),
@@ -874,7 +879,11 @@ class _ProfilePageState extends State<ProfilePage> {
                         Navigator.pop(context);
                         Navigator.push(
                           context,
-                          MaterialPageRoute(builder: (_) => const PrivacyAndSafetyScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => const PrivacyAndSafetyScreen(
+                              mode: PrivacySectionMode.security,
+                            ),
+                          ),
                         );
                       },
                     ),
@@ -891,6 +900,17 @@ class _ProfilePageState extends State<ProfilePage> {
 
                     // CONTENT & DISPLAY SECTION
                     _buildSectionHeader('Content & display'),
+                    _buildSidebarTile(
+                      icon: Icons.palette_outlined,
+                      title: 'Theme & appearance',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const ThemeAppearancePage()),
+                        );
+                      },
+                    ),
                     _buildSidebarTile(
                       icon: Icons.notifications_none,
                       title: 'Notifications',
@@ -947,7 +967,11 @@ class _ProfilePageState extends State<ProfilePage> {
                         Navigator.pop(context);
                         Navigator.push(
                           context,
-                          MaterialPageRoute(builder: (_) => const PrivacyAndSafetyScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => const PrivacyAndSafetyScreen(
+                              mode: PrivacySectionMode.audienceBlocked,
+                            ),
+                          ),
                         );
                       },
                     ),

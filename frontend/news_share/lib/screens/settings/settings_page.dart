@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../services/api_client.dart';
+import '../../services/theme_controller.dart';
 import '../privacy/privacy_and_safety_screen.dart';
 import '../profile/profile_page.dart';
 import '../notification/notification_page.dart';
 import '../activity/activity_page.dart';
 import '../moderation/account_status_screen.dart';
 import '../auth/login.dart';
+import 'theme_appearance_page.dart';
 
 class SettingsAndPrivacyPage extends StatelessWidget {
   const SettingsAndPrivacyPage({super.key});
@@ -23,22 +25,23 @@ class SettingsAndPrivacyPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const bgColor = Color(0xFFF8F8FA);
-    const cardColor = Colors.white;
-    const primaryTextColor = Color(0xFF161823);
-    const secondaryTextColor = Color(0xFF737373);
-    const dividerColor = Color(0xFFEBECEF);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? const Color(0xFF0A0D12) : const Color(0xFFF8F8FA);
+    final cardColor = isDark ? const Color(0xFF141821) : Colors.white;
+    final primaryTextColor = isDark ? Colors.white : const Color(0xFF161823);
+    final secondaryTextColor = isDark ? const Color(0xFF9CA3AF) : const Color(0xFF737373);
+    final dividerColor = isDark ? const Color(0xFF232936) : const Color(0xFFEBECEF);
 
     return Scaffold(
       backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: cardColor,
         elevation: 0.5,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: primaryTextColor, size: 22),
+          icon: Icon(Icons.arrow_back, color: primaryTextColor, size: 22),
           onPressed: () => _handleBackNavigation(context),
         ),
-        title: const Text(
+        title: Text(
           'Settings and privacy',
           style: TextStyle(
             color: primaryTextColor,
@@ -79,7 +82,11 @@ class SettingsAndPrivacyPage extends StatelessWidget {
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const PrivacyAndSafetyScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const PrivacyAndSafetyScreen(
+                        mode: PrivacySectionMode.privacy,
+                      ),
+                    ),
                   );
                 },
               ),
@@ -90,7 +97,11 @@ class SettingsAndPrivacyPage extends StatelessWidget {
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const PrivacyAndSafetyScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const PrivacyAndSafetyScreen(
+                        mode: PrivacySectionMode.security,
+                      ),
+                    ),
                   );
                 },
               ),
@@ -112,6 +123,20 @@ class SettingsAndPrivacyPage extends StatelessWidget {
             cardColor: cardColor,
             dividerColor: dividerColor,
             children: [
+              _buildSettingTile(
+                icon: Icons.palette_outlined,
+                title: 'Theme & appearance',
+                trailingText:
+                    '${ThemeController.instance.themeModeLabel} • ${ThemeController.instance.fontFamily.label}',
+                textColor: primaryTextColor,
+                secondaryColor: secondaryTextColor,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ThemeAppearancePage()),
+                  );
+                },
+              ),
               _buildSettingTile(
                 icon: Icons.notifications_none,
                 title: 'Notifications',
@@ -171,7 +196,11 @@ class SettingsAndPrivacyPage extends StatelessWidget {
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const PrivacyAndSafetyScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const PrivacyAndSafetyScreen(
+                        mode: PrivacySectionMode.audienceBlocked,
+                      ),
+                    ),
                   );
                 },
               ),
@@ -285,6 +314,8 @@ class SettingsAndPrivacyPage extends StatelessWidget {
     required String title,
     required Color textColor,
     required VoidCallback onTap,
+    String? trailingText,
+    Color? secondaryColor,
     bool isLast = false,
   }) {
     return Material(
@@ -299,7 +330,7 @@ class SettingsAndPrivacyPage extends StatelessWidget {
                 ? null
                 : Border(
                     bottom: BorderSide(
-                      color: const Color(0xFFEBECEF).withOpacity(0.8),
+                      color: (secondaryColor ?? const Color(0xFFEBECEF)).withValues(alpha: 0.25),
                       width: 0.8,
                     ),
                   ),
@@ -318,6 +349,16 @@ class SettingsAndPrivacyPage extends StatelessWidget {
                   ),
                 ),
               ),
+              if (trailingText != null && trailingText.isNotEmpty) ...[
+                Text(
+                  trailingText,
+                  style: TextStyle(
+                    color: secondaryColor ?? const Color(0xFF737373),
+                    fontSize: 12.5,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               const Icon(
                 Icons.chevron_right,
                 color: Color(0xFFB0B3BA),

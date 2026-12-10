@@ -353,14 +353,8 @@ class ExploreGridSkeleton extends StatelessWidget {
             highlightColor: const Color(0xFF3A4358),
             child: Stack(
               fit: StackFit.expand,
-              children: [
-                if (index % 5 == 0)
-                  const Positioned(
-                    top: 6,
-                    right: 6,
-                    child: SkeletonCircle(size: 14, color: Color(0xFF232936)),
-                  ),
-                const Positioned(
+              children: const [
+                Positioned(
                   bottom: 6,
                   left: 6,
                   child: SkeletonBox(
@@ -416,6 +410,240 @@ class UserListSkeleton extends StatelessWidget {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// 8. Privacy & Safety Page: Light-mode grouped settings cards matching PrivacyAndSafetyScreen.
+class PrivacySettingsSkeleton extends StatelessWidget {
+  final bool isLight;
+
+  const PrivacySettingsSkeleton({super.key, this.isLight = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final base = isLight ? const Color(0xFFE2E8F0) : const Color(0xFF1C2029);
+    final cardBg = isLight ? Colors.white : const Color(0xFF141821);
+    final border = isLight ? const Color(0xFFEBECEF) : const Color(0xFF232936);
+
+    final list = ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      children: [
+        // Section 1: Discoverability
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: SkeletonBox(width: 100, height: 12, borderRadius: 4, color: base),
+        ),
+        _buildCard(cardBg, border, [
+          _buildSwitchRow(base, border, withDescription: true),
+          _buildSwitchRow(base, border, withDescription: true),
+          _buildNavRow(base, border, withIcon: false),
+          _buildNavRow(base, border, withIcon: false, isLast: true),
+        ]),
+        const SizedBox(height: 24),
+
+        // Section 2: Audience Controls & Blocked
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: SkeletonBox(width: 130, height: 12, borderRadius: 4, color: base),
+        ),
+        _buildCard(cardBg, border, [
+          _buildNavRow(base, border, withIcon: true),
+          _buildNavRow(base, border, withIcon: true),
+          _buildNavRow(base, border, withIcon: true, isLast: true),
+        ]),
+        const SizedBox(height: 24),
+
+        // Section 3: Account Security
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: SkeletonBox(width: 116, height: 12, borderRadius: 4, color: base),
+        ),
+        _buildCard(cardBg, border, [
+          _buildNavRow(base, border, withIcon: true),
+          _buildSwitchRow(base, border, withDescription: true, isLast: true),
+        ]),
+      ],
+    );
+
+    return isLight ? Shimmer.light(child: list) : Shimmer(child: list);
+  }
+
+  Widget _buildCard(Color cardBg, Color border, List<Widget> children) {
+    return Container(
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border, width: 1),
+      ),
+      child: Column(children: children),
+    );
+  }
+
+  Widget _buildSwitchRow(
+    Color color,
+    Color border, {
+    bool withDescription = false,
+    bool isLast = false,
+  }) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SkeletonBox(width: 145, height: 14, borderRadius: 4, color: color),
+                    if (withDescription) ...[
+                      const SizedBox(height: 8),
+                      SkeletonBox(width: double.infinity, height: 11, borderRadius: 4, color: color),
+                      const SizedBox(height: 5),
+                      SkeletonBox(width: 190, height: 11, borderRadius: 4, color: color),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              SkeletonBox(width: 44, height: 24, borderRadius: 12, color: color),
+            ],
+          ),
+        ),
+        if (!isLast) Divider(height: 1, color: border),
+      ],
+    );
+  }
+
+  Widget _buildNavRow(
+    Color color,
+    Color border, {
+    bool withIcon = false,
+    bool isLast = false,
+  }) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+          child: Row(
+            children: [
+              if (withIcon) ...[
+                SkeletonCircle(size: 22, color: color),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: SkeletonBox(width: 165, height: 14, borderRadius: 4, color: color),
+              ),
+              const SizedBox(width: 12),
+              SkeletonCircle(size: 16, color: color),
+            ],
+          ),
+        ),
+        if (!isLast) Divider(height: 1, color: border),
+      ],
+    );
+  }
+}
+
+/// 9. Security Checkup Sheet Skeleton: Matches _showSecurityCheckupSheet().
+class SecurityCheckupSkeleton extends StatelessWidget {
+  const SecurityCheckupSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const lightBase = Color(0xFFE2E8F0);
+    return Shimmer.light(
+      child: ListView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        children: [
+          Center(
+            child: SkeletonBox(width: 40, height: 4, borderRadius: 2, color: lightBase),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              SkeletonCircle(size: 48, color: lightBase),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    SkeletonBox(width: 145, height: 18, borderRadius: 4, color: lightBase),
+                    SizedBox(height: 6),
+                    SkeletonBox(width: 210, height: 12, borderRadius: 4, color: lightBase),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          ...List.generate(
+            4,
+            (_) => Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFEBECEF)),
+              ),
+              child: Row(
+                children: [
+                  SkeletonCircle(size: 24, color: lightBase),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: const [
+                        SkeletonBox(width: 150, height: 14, borderRadius: 4, color: lightBase),
+                        SizedBox(height: 6),
+                        SkeletonBox(width: 200, height: 11, borderRadius: 4, color: lightBase),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 10. Blocked Account Search Dialog Skeleton: Matches _showBlockSearchDialog().
+class BlockedUserSearchSkeleton extends StatelessWidget {
+  const BlockedUserSearchSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const lightBase = Color(0xFFE2E8F0);
+    return SizedBox(
+      height: 180,
+      child: Shimmer.light(
+        child: ListView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: 3,
+          itemBuilder: (context, index) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: SkeletonBox(width: 120, height: 14, borderRadius: 4, color: lightBase),
+                  ),
+                  const SizedBox(width: 12),
+                  SkeletonBox(width: 60, height: 30, borderRadius: 8, color: lightBase),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }

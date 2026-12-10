@@ -87,7 +87,7 @@ class _UserListPageState extends State<UserListPage> {
 
   Future<void> _fetchExplorePosts() async {
     try {
-      final posts = await ApiClient.instance.getPosts(limit: 60);
+      final posts = await ApiClient.instance.getPosts(limit: 50);
       if (mounted) {
         setState(() {
           _posts = posts;
@@ -310,11 +310,11 @@ class _UserListPageState extends State<UserListPage> {
                       child: CustomScrollView(
                         physics: const AlwaysScrollableScrollPhysics(),
                         slivers: [
-                          // User Stories Tray
-                          if (_users.isNotEmpty)
+                          // User Avatar / Stories Tray
+                          if (_isLoadingFeed || _users.isNotEmpty)
                             SliverToBoxAdapter(child: _buildStoriesTray()),
 
-                          // Explore 3-Column Grid
+                          // Explore 3-Column Grid (Posts only)
                           _buildExploreGrid(),
                         ],
                       ),
@@ -431,33 +431,56 @@ class _UserListPageState extends State<UserListPage> {
           final username = user['username']?.toString() ?? 'creator';
           final avatarUrl = _resolveMediaUrl(user['avatarUrl']?.toString());
 
+          // Check if this user has a recent post in _posts
+          final recentPost = _posts.cast<Map<String, dynamic>?>().firstWhere(
+            (p) {
+              if (p == null) return false;
+              final author = p['author'];
+              final pUserId = (author is Map ? author['id'] : null)?.toString() ??
+                  p['userId']?.toString() ??
+                  p['user_id']?.toString();
+              return pUserId == userId;
+            },
+            orElse: () => null,
+          );
+          final hasRecentPost = recentPost != null;
+
           return GestureDetector(
             onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => ProfilePage(userId: userId)),
-              );
+              if (hasRecentPost) {
+                _openPostPreview(recentPost);
+              } else {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => ProfilePage(userId: userId)),
+                );
+              }
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Instagram gradient ring
+                  // Gradient ring for users with recent posts; subtle border for avatar-only users
                   Container(
                     width: 62,
                     height: 62,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: [
-                          Color(0xFFFBAA47),
-                          Color(0xFFD91A46),
-                          Color(0xFFA60F93),
-                        ],
-                        begin: Alignment.bottomLeft,
-                        end: Alignment.topRight,
-                      ),
+                      gradient: hasRecentPost
+                          ? const LinearGradient(
+                              colors: [
+                                Color(0xFFFBAA47),
+                                Color(0xFFD91A46),
+                                Color(0xFFA60F93),
+                              ],
+                              begin: Alignment.bottomLeft,
+                              end: Alignment.topRight,
+                            )
+                          : null,
+                      border: hasRecentPost
+                          ? null
+                          : Border.all(color: Colors.white24, width: 1.5),
                     ),
                     padding: const EdgeInsets.all(2.5),
                     child: Container(
@@ -613,18 +636,6 @@ class _UserListPageState extends State<UserListPage> {
                       ],
                     ),
                   ),
-
-                  // Reel / Multi-post indicator if applicable
-                  if (index % 5 == 0)
-                    const Positioned(
-                      top: 6,
-                      right: 6,
-                      child: Icon(
-                        Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 16,
-                      ),
-                    ),
                 ],
               ),
             );

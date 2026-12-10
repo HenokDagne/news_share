@@ -3,9 +3,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/api_client.dart';
+import '../../widgets/skeleton_loading.dart';
+
+enum PrivacySectionMode {
+  all,
+  privacy,
+  security,
+  audienceBlocked,
+}
 
 class PrivacyAndSafetyScreen extends StatefulWidget {
-  const PrivacyAndSafetyScreen({super.key});
+  final PrivacySectionMode mode;
+
+  const PrivacyAndSafetyScreen({
+    super.key,
+    this.mode = PrivacySectionMode.all,
+  });
 
   @override
   State<PrivacyAndSafetyScreen> createState() => _PrivacyAndSafetyScreenState();
@@ -187,24 +200,29 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const bgColor = Color(0xFFF8F8FA);
-    const cardColor = Colors.white;
-    const primaryTextColor = Color(0xFF161823);
-    const secondaryTextColor = Color(0xFF737373);
-    const dividerColor = Color(0xFFEBECEF);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? const Color(0xFF0A0D12) : const Color(0xFFF8F8FA);
+    final cardColor = isDark ? const Color(0xFF141821) : Colors.white;
+    final primaryTextColor = isDark ? Colors.white : const Color(0xFF161823);
+    final secondaryTextColor = isDark ? const Color(0xFF9CA3AF) : const Color(0xFF737373);
+    final dividerColor = isDark ? const Color(0xFF232936) : const Color(0xFFEBECEF);
     const activeColor = Color(0xFF20D5EC);
 
     return Scaffold(
       backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: cardColor,
         elevation: 0.5,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: primaryTextColor, size: 22),
+          icon: Icon(Icons.arrow_back, color: primaryTextColor, size: 22),
           onPressed: _handleBackNavigation,
         ),
-        title: const Text(
-          'Privacy',
+        title: Text(
+          widget.mode == PrivacySectionMode.security
+              ? 'Security and permissions'
+              : widget.mode == PrivacySectionMode.audienceBlocked
+                  ? 'Audience controls & Blocked'
+                  : 'Privacy',
           style: TextStyle(
             color: primaryTextColor,
             fontSize: 18,
@@ -214,9 +232,7 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
         centerTitle: true,
       ),
       body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: activeColor),
-            )
+          ? PrivacySettingsSkeleton(isLight: !isDark)
           : RefreshIndicator(
               color: activeColor,
               onRefresh: _loadAllPrivacyData,
@@ -230,6 +246,8 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
                   ],
 
                   // 1. DISCOVERABILITY
+                  if (widget.mode == PrivacySectionMode.all ||
+                      widget.mode == PrivacySectionMode.privacy) ...[
                   _buildSectionHeader('Discoverability', secondaryTextColor),
                   _buildSettingsCard(
                     cardColor: cardColor,
@@ -284,8 +302,11 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
                   ),
 
                   const SizedBox(height: 24),
+                  ],
 
                   // 2. INTERACTIONS
+                  if (widget.mode == PrivacySectionMode.all ||
+                      widget.mode == PrivacySectionMode.audienceBlocked) ...[
                   _buildSectionHeader('Interactions', secondaryTextColor),
                   _buildSettingsCard(
                     cardColor: cardColor,
@@ -343,8 +364,11 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
                   ),
 
                   const SizedBox(height: 24),
+                  ],
 
                   // 3. SECURITY CHECKUP
+                  if (widget.mode == PrivacySectionMode.all ||
+                      widget.mode == PrivacySectionMode.security) ...[
                   _buildSectionHeader('Account Security', secondaryTextColor),
                   _buildSettingsCard(
                     cardColor: cardColor,
@@ -382,8 +406,12 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
                   ),
 
                   const SizedBox(height: 24),
+                  ],
 
                   // 4. DATA & SAFETY
+                  if (widget.mode == PrivacySectionMode.all ||
+                      widget.mode == PrivacySectionMode.privacy ||
+                      widget.mode == PrivacySectionMode.security) ...[
                   _buildSectionHeader('Data Rights & Policies', secondaryTextColor),
                   _buildSettingsCard(
                     cardColor: cardColor,
@@ -427,6 +455,7 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
                       ),
                     ],
                   ),
+                  ],
 
                   const SizedBox(height: 36),
                   Center(
@@ -946,7 +975,7 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
                 future: ApiClient.instance.getSecurityCheckup(),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CircularProgressIndicator(color: Color(0xFF20D5EC)));
+                    return const SecurityCheckupSkeleton();
                   }
 
                   final data = snapshot.data ?? {};
@@ -1554,7 +1583,7 @@ class _PrivacyAndSafetyScreenState extends State<PrivacyAndSafetyScreen> {
                   ),
                   const SizedBox(height: 12),
                   if (isSearching)
-                    const Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator(color: Color(0xFF20D5EC)))
+                    const BlockedUserSearchSkeleton()
                   else if (searchResults.isNotEmpty)
                     SizedBox(
                       height: 180,
